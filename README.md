@@ -42,3 +42,20 @@ valós időben:
 Fűtés és egyébb szenzorok adatainak megfigyelése és jel-feldolgozása, majd egy külön kijelzőn jelezni, hogy a fűtés rendszer aktív avagy sem.
 További célkitúzés lehet, egy optimálisabb vezérlés kialakítása, amely a lakás több helyiségének átlaghömérsékletének alapján 
 vezérlné a fűtésrendszert, figyelembe véve a külső hőmérsékleteket és a helyiségekben mért páratartalmat.
+
+# Fejlesztési állapot és verziókövetés
+
+## Aktuális állapot
+- Utolsó frissítés: 2026-12-02
+- Fázis: induló STM32 firmware-projekt
+- A projekt STM32CubeMX/STM32CubeIDE metaadatokat, STM32F0 HAL- és CMSIS-forrásokat tartalmaz.
+- A firmware inicializálja a HAL-t, az órajelet, a GPIO-t és az SPI1-et; a fő ciklus jelenleg a LED-et kapcsolgatja. A `HAL_Delay` hívás ki van kommentelve.
+- A kijelző, az érintővezérlő és az okosotthon-adatok feldolgozása még nincs implementálva.
+
+## Változásnapló
+
+A jelentősebb fejlesztési lépések után új sort adunk hozzá a dátummal, a commit címével és az aktuális állapot rövid összefoglalójával.
+
+| Dátum | Commit | Összefoglaló |
+|---|---|---|
+| 2026-12-02 | Initial state | Az STM32F072 projekt és a kapcsolódó forrásfájlok verziókövetésbe vétele. Alap HAL-, órajel-, GPIO- és SPI1-inicializálás; a fő ciklus LED-et kapcsolgat. |
