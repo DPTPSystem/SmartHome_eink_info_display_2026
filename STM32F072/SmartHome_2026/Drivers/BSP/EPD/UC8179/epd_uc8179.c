@@ -72,6 +72,7 @@ EPD_UC8179_Status EPD_UC8179_Init(EPD_UC8179 *display, const EPD_UC8179_Port *po
   display->frame_open = false;
   display->frame_background = EPD_UC8179_COLOR_WHITE;
   display->frame_item_count = 0U;
+  display->frame_bitmap_count = 0U;
 
   display->port.set_reset(display->port.context, false);
   display->port.delay_ms(display->port.context, 10U);
@@ -493,12 +494,52 @@ static bool draw_text_item_row(uint8_t *buffer,
   return true;
 }
 
+static void draw_bitmap_item_row(uint8_t *buffer,
+                                 const EPD_UC8179_BitmapItem *item,
+                                 uint16_t screen_y)
+{
+  uint16_t image_y;
+  uint16_t image_x;
+  uint32_t bitmap_row_bytes = ((uint32_t)item->width + 7U) / 8U;
+  const uint8_t *bitmap_row;
+
+  if (((uint32_t)screen_y < (uint32_t)item->y) ||
+      ((uint32_t)screen_y >= ((uint32_t)item->y + item->height)))
+  {
+    return;
+  }
+
+  image_y = (uint16_t)(screen_y - item->y);
+  bitmap_row = &item->pixels[(uint32_t)image_y * bitmap_row_bytes];
+  for (image_x = 0U; image_x < item->width; image_x++)
+  {
+    uint16_t pixel_x = (uint16_t)(item->x + image_x);
+    uint8_t pixel_mask = (uint8_t)(0x80U >> (pixel_x % 8U));
+    uint8_t source_mask = (uint8_t)(0x80U >> (image_x % 8U));
+
+    if ((bitmap_row[image_x / 8U] & source_mask) != 0U)
+    {
+      buffer[pixel_x / 8U] |= pixel_mask;
+    }
+    else
+    {
+      buffer[pixel_x / 8U] &= (uint8_t)~pixel_mask;
+    }
+  }
+}
+
 static bool render_frame_row(EPD_UC8179 *display, uint8_t *buffer, uint16_t y)
 {
   uint8_t background = (display->frame_background == EPD_UC8179_COLOR_BLACK) ?
                        0xFFU : 0x00U;
 
   memset(buffer, background, EPD_ROW_BYTES);
+  for (uint8_t bitmap_index = 0U;
+       bitmap_index < display->frame_bitmap_count;
+       bitmap_index++)
+  {
+    draw_bitmap_item_row(buffer, &display->frame_bitmaps[bitmap_index], y);
+  }
   for (uint8_t item_index = 0U; item_index < display->frame_item_count; item_index++)
   {
     if (!draw_text_item_row(buffer, &display->frame_items[item_index], y))
@@ -532,7 +573,53 @@ EPD_UC8179_Status EPD_UC8179_BeginFrame(EPD_UC8179 *display, EPD_UC8179_Color ba
 
   display->frame_background = background;
   display->frame_item_count = 0U;
+  display->frame_bitmap_count = 0U;
   display->frame_open = true;
+  return EPD_UC8179_OK;
+}
+
+EPD_UC8179_Status EPD_UC8179_DrawBitmap(EPD_UC8179 *display,
+                                        const uint8_t *pixels,
+                                        uint32_t pixel_data_size,
+                                        uint16_t x,
+                                        uint16_t y,
+                                        uint16_t width,
+                                        uint16_t height)
+{
+  uint32_t bitmap_row_bytes = ((uint32_t)width + 7U) / 8U;
+  uint32_t required_data_size = bitmap_row_bytes * height;
+  EPD_UC8179_BitmapItem *item;
+
+  if ((display == NULL) || (pixels == NULL) || (width == 0U) || (height == 0U) ||
+      (pixel_data_size < required_data_size))
+  {
+    return EPD_UC8179_INVALID_ARGUMENT;
+  }
+  if (!display->initialized)
+  {
+    return EPD_UC8179_NOT_INITIALIZED;
+  }
+  if (!display->frame_open)
+  {
+    return EPD_UC8179_INVALID_STATE;
+  }
+  if (display->frame_bitmap_count >= EPD_UC8179_MAX_FRAME_ITEMS)
+  {
+    return EPD_UC8179_QUEUE_FULL;
+  }
+  if (((uint32_t)x + width > EPD_UC8179_WIDTH) ||
+      ((uint32_t)y + height > EPD_UC8179_HEIGHT))
+  {
+    return EPD_UC8179_OUT_OF_BOUNDS;
+  }
+
+  item = &display->frame_bitmaps[display->frame_bitmap_count];
+  item->pixels = pixels;
+  item->x = x;
+  item->y = y;
+  item->width = width;
+  item->height = height;
+  display->frame_bitmap_count++;
   return EPD_UC8179_OK;
 }
 
@@ -673,6 +760,7 @@ EPD_UC8179_Status EPD_UC8179_Refresh(EPD_UC8179 *display)
   {
     display->frame_open = false;
     display->frame_item_count = 0U;
+    display->frame_bitmap_count = 0U;
   }
   return status;
 }

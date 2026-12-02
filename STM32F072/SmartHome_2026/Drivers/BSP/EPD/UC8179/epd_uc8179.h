@@ -54,6 +54,15 @@ typedef struct
 
 typedef struct
 {
+  const uint8_t *pixels;
+  uint16_t x;
+  uint16_t y;
+  uint16_t width;
+  uint16_t height;
+} EPD_UC8179_BitmapItem;
+
+typedef struct
+{
   void *context;
   bool (*write)(void *context, bool data_mode, const uint8_t *buffer, uint16_t length);
   bool (*is_busy)(void *context);
@@ -68,13 +77,27 @@ typedef struct
   bool frame_open;
   EPD_UC8179_Color frame_background;
   uint8_t frame_item_count;
+  uint8_t frame_bitmap_count;
   /* The fixed command queue avoids allocating a full 48 KB framebuffer. */
   EPD_UC8179_TextItem frame_items[EPD_UC8179_MAX_FRAME_ITEMS];
+  EPD_UC8179_BitmapItem frame_bitmaps[EPD_UC8179_MAX_FRAME_ITEMS];
 } EPD_UC8179;
 
 EPD_UC8179_Status EPD_UC8179_Init(EPD_UC8179 *display, const EPD_UC8179_Port *port);
 /* BeginFrame queues drawing operations; Refresh transmits the completed frame. */
 EPD_UC8179_Status EPD_UC8179_BeginFrame(EPD_UC8179 *display, EPD_UC8179_Color background);
+/*
+ * Queues a top-to-bottom, row-packed 1-bit bitmap (MSB first; 1 = black,
+ * 0 = white) beneath all text. Each row uses (width + 7) / 8 bytes.
+ * The pixel data must remain valid until Refresh succeeds.
+ */
+EPD_UC8179_Status EPD_UC8179_DrawBitmap(EPD_UC8179 *display,
+                                        const uint8_t *pixels,
+                                        uint32_t pixel_data_size,
+                                        uint16_t x,
+                                        uint16_t y,
+                                        uint16_t width,
+                                        uint16_t height);
 EPD_UC8179_Status EPD_UC8179_DrawText(EPD_UC8179 *display,
                                       const char *text,
                                       uint16_t x,

@@ -8,7 +8,7 @@
 * email:		don_peter[kukac]freemail[pont]hu
 * device:		Special adapter and develop device
 * platform:		STM32CubeMX 6.4, STM32CubeIDE 1.14.1, C Code
-* mcu:			STM32F072C(8-B)Tx, ARM Cortex-M0, 48 MHz, 16 KB SRAM, 64/128 KB Flash (a projekt 64 KB-ra linkel)
+* mcu:		STM32F072CBT6, ARM Cortex-M0, 48 MHz, 16 KB SRAM, 128 KB Flash (a linker-script jelenleg 64 KB-ra korlátoz)
 * AI-assisted development: GitHub Copilot (Copilot SDK in VS Code)
 * AI model:		GPT-6 Luna via Copilot Fusion (may vary by session; SDK release version not exposed)
 
@@ -52,15 +52,19 @@ Nem titkolt célom a saját szorakoztatásom mellett a megváltozott világ (202
 
 ## Aktuális állapot
 - Utolsó frissítés: 2026-12-02
-- Fázis: UC8179 szövegmegjelenítési prototípus; a több mezőt és számformátumot tesztelő Debug build, ST-Linkes feltöltés/visszaellenőrzés és a teljes képernyőkép hardveres vizuális ellenőrzése sikeres.
+- Fázis: UC8179 szöveg- és 1 bites bitmap-megjelenítési prototípus; a bitmap API fordítási ellenőrzése sikeres, hardveres vizuális ellenőrzése még nem történt meg.
 - A projekt STM32CubeMX/STM32CubeIDE metaadatokat, STM32F0 HAL- és CMSIS-forrásokat tartalmaz.
-- MCU: STM32F072C(8-B)Tx, ARM Cortex-M0 maggal, 48 MHz rendszeróra-jellel és 16 KB SRAM-mal; a projekt 64 KB Flash-ra linkel, a csatlakoztatott STM32F07x cél 128 KB Flash-t jelentett.
+- MCU: STM32F072CBT6, ARM Cortex-M0 maggal, 48 MHz rendszeróra-jellel, 16 KB SRAM-mal és 128 KB Flash-sel; a projekt linker-scriptje jelenleg csak 64 KB Flash használatát engedi.
 - A firmware inicializálja a HAL-t, az órajelet, a GPIO-t és az SPI1-et; a UC8179-re soronként küldi a képadatokat, 100 bájtos sorbufferrel.
-- A `BeginFrame` elindít egy képkockát, a `DrawText` és a numerikus rajzolóhívások a képernyő frissítése nélkül sorba állítják az elemeket, a `Refresh` pedig egyszer küldi ki a kész képet. Legfeljebb 16 elem és elemenként 63 UTF-8 bájt tárolható.
+- A `BeginFrame` elindít egy képkockát, a rajzolóhívások a képernyő frissítése nélkül sorba állítják az elemeket, a `Refresh` pedig egyszer küldi ki a kész képet. Legfeljebb 16 szövegelem (elemenként 63 UTF-8 bájt) és 16 bitmap sorolható be.
 - A `DrawText` API nyomtatható ASCII és magyar ékezetes karaktereket kezel, 8/16/24/32/48/64 pixeles cellaméretekkel; a pozíció a szöveg cellájának bal felső sarka, a szín fekete vagy fehér.
 - A `DrawUInt32`, `DrawInt32`, `DrawFloat` és `DrawDouble` függvények változókból formáznak szöveget. A lebegőpontos függvények 0–6 tizedesjegyet és kerekítést támogatnak, ponttal mint tizedeselválasztóval.
 - A `NUMERIC_FIT` méret a 0–9, `:`, `-`, `.` karaktereket engedi, legfeljebb 10 karakterrel. 13×-os 5×7 betűmérettel a `2026-12-02` 780 pixeles szélességen elfér; a cellamagasság 104 px.
 - A képkocka 100 bájtos sorbufferrel, teljes képkocka-SRAM foglalása nélkül áll össze; a háttérszín külön megadható a `BeginFrame` hívásakor.
+- A `DrawBitmap` top-to-bottom, soronként csomagolt, MSB-first 1 bites képet fogad (`1` = fekete, `0` = fehér), és a szövegek alá rajzolja; képkockánként külön háttérbitmap választható. Az adatnak a `Refresh` sikeres visszatéréséig érvényesnek kell maradnia.
+- Tervezett lapkezelés: lap inicializálásakor a háttérkép egyszer kerül a kijelzőre; utána a változó mezők csak a saját pozíciójukon íródnak felül, és részleges frissítéssel jelennek meg. Másik lapra váltáskor az új lap háttérképe teljes frissítéssel töltődik be.
+- A jelenlegi prototípus ezt még nem valósítja meg: minden `Refresh` teljes régi és új képkockát küld, majd teljes kijelzőfrissítést indít. A `DrawBitmap` sorba állítása képkockánként történik. A lap inicializálásakor egyszeri háttérbetöltéshez és a változó mezők részleges frissítéséhez vezérlőablak-kezelés és részleges frissítési API szükséges.
+- A 800×480-as, tömörítetlen 1 bites bitmap 48 000 bájt. A jelenlegi, bitmap API-t tartalmazó firmware 22 296 bájt flash-t használ: egy teljes háttérkép a mostani 64 KB-os linkerkeretbe nem fér bele, két kép a 128 KB-os fizikai Flash-ben a programmal együtt 118 296 bájt lenne, így csak 12 776 bájt maradna. A fejlesztés további memóriaigénye miatt tömörítést, kevesebb háttérképet, illetve nagyobb Flash-memóriájú MCU-t is mérlegelni kell.
 - A tesztelt perifériabeállítások: SPI1 3 MHz, `EinkBUSY` PB1 bemenet belső felhúzással; ebben az átszervezési lépésben nem történt új CubeMX-módosítás.
 - A HAL-független UC8179-mag a `Drivers/BSP/EPD/UC8179`, az STM32F0 platformadapter a `Drivers/BSP/EPD/Platform/STM32F0` mappában van.
 - A képkocka 100 bájtos sorbufferrel készül, így nem igényel 48 KB-os SRAM-képkockát.
@@ -81,6 +85,9 @@ A jelentősebb fejlesztési lépések után új sort adunk hozzá a dátummal, a
 | 2026-12-02 | UC8179 driver szétválasztása és próbafeltöltés | A hordozható mag és az STM32F0 adapter külön `Drivers/BSP/EPD` mappába került. Az átszervezés utáni build sikeres (9 880 B text, 20 B data, 1 692 B BSS); a firmware ST-Linkkel felkerült, visszaellenőrzése és resetje sikeres. A projektgazda visszajelzése szerint a panelen megjelenik a „HELLO WORLD”. |
 | 2026-12-02 | Szövegrajzolás és polaritásjavítás | Elkészült az ASCII- és magyar ékezetes 5×7 font, a hat normál méret és a dátum/idő kijelzésére méretezett numerikus változat. Az invertált képpolaritás javítva; a projektgazda fehér hátterű, fekete „HELLO WORLD” megjelenést igazolt. |
 | 2026-12-02 | Képkocka-összeállítás és numerikus értékek | A rajzolás és `Refresh` szétválasztva; egy képkockában több feliratozott mező és `uint32_t`, `int32_t`, `float`, `double` érték sorba állítható. A soronkénti renderelés továbbra sem igényel 48 KB-os framebuffer-t; a projektgazda a teljes tesztképet és a számértékeket helyesnek igazolta. |
+| 2026-12-02 | Háttérbitmap API (`feature/epd-background-images`) | Beágyazható, soronként renderelt, 1 bites bitmap sorba állítható a szövegek alá; egyes képkockák külön háttérképet kaphatnak. STM32 fordítási ellenőrzés sikeres; bitmap asset és hardveres megjelenítés még nincs ellenőrizve. |
+| 2026-12-02 | Flash-memóriakorlát felmérése | A tömörítetlen, teljes képernyős háttérkép és a firmware miatt a rendelkezésre álló Flash szűkös; tömörítés, kevesebb kép vagy nagyobb memóriájú MCU vizsgálata szükséges. |
+| 2026-12-02 | Lap-háttér és részleges frissítés követelménye | A háttér teljes betöltése lapváltáskor, a változó mezők pozíció szerinti felülírása és részleges frissítése a cél; a jelenlegi driver még minden alkalommal teljes frissítést végez. |
 
 ## AI- és emberi közreműködés
 
