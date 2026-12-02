@@ -21,6 +21,8 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "epd_uc8179.h"
+#include "epd_uc8179_port_stm32f0.h"
 
 /* USER CODE END Includes */
 
@@ -42,6 +44,7 @@
 SPI_HandleTypeDef hspi1;
 
 /* USER CODE BEGIN PV */
+static EPD_UC8179 epd_display;
 
 /* USER CODE END PV */
 
@@ -55,7 +58,6 @@ static void MX_SPI1_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-
 /* USER CODE END 0 */
 
 /**
@@ -65,6 +67,7 @@ static void MX_SPI1_Init(void);
 int main(void)
 {
   /* USER CODE BEGIN 1 */
+  EPD_UC8179_Port epd_port;
 
   /* USER CODE END 1 */
 
@@ -89,6 +92,84 @@ int main(void)
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
 
+  epd_port = EPD_UC8179_STM32F0_GetPort();
+  if (EPD_UC8179_Init(&epd_display, &epd_port) != EPD_UC8179_OK)
+  {
+    Error_Handler();
+  }
+
+  if ((EPD_UC8179_BeginFrame(&epd_display, EPD_UC8179_COLOR_WHITE) != EPD_UC8179_OK) ||
+      (EPD_UC8179_DrawText(&epd_display,
+                           "HELLO WORLD",
+                           205U,
+                           16U,
+                           EPD_UC8179_TEXT_SIZE_48,
+                           EPD_UC8179_COLOR_BLACK) != EPD_UC8179_OK) ||
+      (EPD_UC8179_DrawText(&epd_display,
+                           "2026-12-02",
+                           10U,
+                           96U,
+                           EPD_UC8179_TEXT_SIZE_NUMERIC_FIT,
+                           EPD_UC8179_COLOR_BLACK) != EPD_UC8179_OK) ||
+      (EPD_UC8179_DrawText(&epd_display,
+                           "uint32:",
+                           24U,
+                           230U,
+                           EPD_UC8179_TEXT_SIZE_24,
+                           EPD_UC8179_COLOR_BLACK) != EPD_UC8179_OK) ||
+      (EPD_UC8179_DrawUInt32(&epd_display,
+                             UINT32_MAX,
+                             190U,
+                             230U,
+                             EPD_UC8179_TEXT_SIZE_24,
+                             EPD_UC8179_COLOR_BLACK) != EPD_UC8179_OK) ||
+      (EPD_UC8179_DrawText(&epd_display,
+                           "int32:",
+                           24U,
+                           285U,
+                           EPD_UC8179_TEXT_SIZE_24,
+                           EPD_UC8179_COLOR_BLACK) != EPD_UC8179_OK) ||
+      (EPD_UC8179_DrawInt32(&epd_display,
+                            (-2147483647 - 1),
+                            190U,
+                            285U,
+                            EPD_UC8179_TEXT_SIZE_24,
+                            EPD_UC8179_COLOR_BLACK) != EPD_UC8179_OK) ||
+      (EPD_UC8179_DrawText(&epd_display,
+                           "float:",
+                           24U,
+                           340U,
+                           EPD_UC8179_TEXT_SIZE_24,
+                           EPD_UC8179_COLOR_BLACK) != EPD_UC8179_OK) ||
+      (EPD_UC8179_DrawFloat(&epd_display,
+                            -12.5f,
+                            1U,
+                            190U,
+                            340U,
+                            EPD_UC8179_TEXT_SIZE_24,
+                            EPD_UC8179_COLOR_BLACK) != EPD_UC8179_OK) ||
+      (EPD_UC8179_DrawText(&epd_display,
+                           "double:",
+                           24U,
+                           395U,
+                           EPD_UC8179_TEXT_SIZE_24,
+                           EPD_UC8179_COLOR_BLACK) != EPD_UC8179_OK) ||
+      (EPD_UC8179_DrawDouble(&epd_display,
+                             20.1234,
+                             4U,
+                             190U,
+                             395U,
+                             EPD_UC8179_TEXT_SIZE_24,
+                             EPD_UC8179_COLOR_BLACK) != EPD_UC8179_OK))
+  {
+    Error_Handler();
+  }
+
+  if (EPD_UC8179_Refresh(&epd_display) != EPD_UC8179_OK)
+  {
+    Error_Handler();
+  }
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -96,7 +177,7 @@ int main(void)
   while (1)
   {
     HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
- 		HAL_Delay(500);
+ 		HAL_Delay(200);
 
     /* USER CODE END WHILE */
 
@@ -161,7 +242,7 @@ static void MX_SPI1_Init(void)
   hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
   hspi1.Init.CLKPhase = SPI_PHASE_1EDGE;
   hspi1.Init.NSS = SPI_NSS_SOFT;
-  hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_4;
+  hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_16;
   hspi1.Init.FirstBit = SPI_FIRSTBIT_MSB;
   hspi1.Init.TIMode = SPI_TIMODE_DISABLE;
   hspi1.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
@@ -196,10 +277,11 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOA, GOMB_Pin|SPI_CE_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GOMB_GPIO_Port, GOMB_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(SPI_CE_GPIO_Port, SPI_CE_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOB, EinkRST_Pin|EinkBUSY_Pin|EinkDC_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOB, EinkRST_Pin|EinkDC_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin : LED_Pin */
   GPIO_InitStruct.Pin = LED_Pin;
@@ -215,12 +297,18 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
-  /*Configure GPIO pins : EinkRST_Pin EinkBUSY_Pin EinkDC_Pin */
-  GPIO_InitStruct.Pin = EinkRST_Pin|EinkBUSY_Pin|EinkDC_Pin;
+  /*Configure GPIO pins : EinkRST_Pin EinkDC_Pin */
+  GPIO_InitStruct.Pin = EinkRST_Pin|EinkDC_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : EinkBUSY_Pin */
+  GPIO_InitStruct.Pin = EinkBUSY_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
+  HAL_GPIO_Init(EinkBUSY_GPIO_Port, &GPIO_InitStruct);
 
 }
 
