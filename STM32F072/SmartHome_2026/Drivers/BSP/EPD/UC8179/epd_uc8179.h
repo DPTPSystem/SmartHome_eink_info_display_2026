@@ -47,6 +47,7 @@ typedef struct
   char text[EPD_UC8179_MAX_TEXT_BYTES];
   uint16_t x;
   uint16_t y;
+  uint16_t field_width;
   EPD_UC8179_TextSize size;
   EPD_UC8179_Color color;
   uint8_t character_count;
@@ -75,7 +76,11 @@ typedef struct
   EPD_UC8179_Port port;
   bool initialized;
   bool frame_open;
+  bool page_background_loaded;
+  bool partial_mode_initialized;
   EPD_UC8179_Color frame_background;
+  const uint8_t *page_background;
+  EPD_UC8179_Color page_background_color;
   uint8_t frame_item_count;
   uint8_t frame_bitmap_count;
   /* The fixed command queue avoids allocating a full 48 KB framebuffer. */
@@ -84,12 +89,22 @@ typedef struct
 } EPD_UC8179;
 
 EPD_UC8179_Status EPD_UC8179_Init(EPD_UC8179 *display, const EPD_UC8179_Port *port);
-/* BeginFrame queues drawing operations; Refresh transmits the completed frame. */
+/*
+ * Loads and fully refreshes an 800x480 page background (MSB first; 1 = black).
+ * The bitmap must remain valid while the page is active.
+ */
+EPD_UC8179_Status EPD_UC8179_LoadPageBackground(EPD_UC8179 *display,
+                                                const uint8_t *pixels,
+                                                uint32_t pixel_data_size);
+/* Loads a solid page background without reserving a full-screen bitmap in Flash. */
+EPD_UC8179_Status EPD_UC8179_LoadSolidPageBackground(EPD_UC8179 *display,
+                                                     EPD_UC8179_Color color);
+/* BeginFrame queues drawing operations for either full or partial refresh. */
 EPD_UC8179_Status EPD_UC8179_BeginFrame(EPD_UC8179 *display, EPD_UC8179_Color background);
 /*
  * Queues a top-to-bottom, row-packed 1-bit bitmap (MSB first; 1 = black,
  * 0 = white) beneath all text. Each row uses (width + 7) / 8 bytes.
- * The pixel data must remain valid until Refresh succeeds.
+ * The pixel data must remain valid until Refresh or RefreshPartial succeeds.
  */
 EPD_UC8179_Status EPD_UC8179_DrawBitmap(EPD_UC8179 *display,
                                         const uint8_t *pixels,
@@ -104,18 +119,40 @@ EPD_UC8179_Status EPD_UC8179_DrawText(EPD_UC8179 *display,
                                       uint16_t y,
                                       EPD_UC8179_TextSize size,
                                       EPD_UC8179_Color color);
+/* Reserves a fixed-width field; an empty string restores the page background in that field. */
+EPD_UC8179_Status EPD_UC8179_DrawTextField(EPD_UC8179 *display,
+                                           const char *text,
+                                           uint16_t x,
+                                           uint16_t y,
+                                           uint16_t field_width,
+                                           EPD_UC8179_TextSize size,
+                                           EPD_UC8179_Color color);
 EPD_UC8179_Status EPD_UC8179_DrawUInt32(EPD_UC8179 *display,
                                         uint32_t value,
                                         uint16_t x,
                                         uint16_t y,
                                         EPD_UC8179_TextSize size,
                                         EPD_UC8179_Color color);
+EPD_UC8179_Status EPD_UC8179_DrawUInt32Field(EPD_UC8179 *display,
+                                             uint32_t value,
+                                             uint16_t x,
+                                             uint16_t y,
+                                             uint16_t field_width,
+                                             EPD_UC8179_TextSize size,
+                                             EPD_UC8179_Color color);
 EPD_UC8179_Status EPD_UC8179_DrawInt32(EPD_UC8179 *display,
                                        int32_t value,
                                        uint16_t x,
                                        uint16_t y,
                                        EPD_UC8179_TextSize size,
                                        EPD_UC8179_Color color);
+EPD_UC8179_Status EPD_UC8179_DrawInt32Field(EPD_UC8179 *display,
+                                            int32_t value,
+                                            uint16_t x,
+                                            uint16_t y,
+                                            uint16_t field_width,
+                                            EPD_UC8179_TextSize size,
+                                            EPD_UC8179_Color color);
 /* Floating-point values are rounded to 0-6 decimal places, using '.' as separator. */
 EPD_UC8179_Status EPD_UC8179_DrawFloat(EPD_UC8179 *display,
                                        float value,
@@ -124,6 +161,14 @@ EPD_UC8179_Status EPD_UC8179_DrawFloat(EPD_UC8179 *display,
                                        uint16_t y,
                                        EPD_UC8179_TextSize size,
                                        EPD_UC8179_Color color);
+EPD_UC8179_Status EPD_UC8179_DrawFloatField(EPD_UC8179 *display,
+                                            float value,
+                                            uint8_t decimal_places,
+                                            uint16_t x,
+                                            uint16_t y,
+                                            uint16_t field_width,
+                                            EPD_UC8179_TextSize size,
+                                            EPD_UC8179_Color color);
 EPD_UC8179_Status EPD_UC8179_DrawDouble(EPD_UC8179 *display,
                                         double value,
                                         uint8_t decimal_places,
@@ -131,6 +176,19 @@ EPD_UC8179_Status EPD_UC8179_DrawDouble(EPD_UC8179 *display,
                                         uint16_t y,
                                         EPD_UC8179_TextSize size,
                                         EPD_UC8179_Color color);
+EPD_UC8179_Status EPD_UC8179_DrawDoubleField(EPD_UC8179 *display,
+                                             double value,
+                                             uint8_t decimal_places,
+                                             uint16_t x,
+                                             uint16_t y,
+                                             uint16_t field_width,
+                                             EPD_UC8179_TextSize size,
+                                             EPD_UC8179_Color color);
 EPD_UC8179_Status EPD_UC8179_Refresh(EPD_UC8179 *display);
+/*
+ * Rebuilds the queued areas from the active page background and refreshes their
+ * bounding window. Queue every dynamic item that intersects that window.
+ */
+EPD_UC8179_Status EPD_UC8179_RefreshPartial(EPD_UC8179 *display);
 
 #endif

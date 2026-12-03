@@ -1,0 +1,40 @@
+# Fejlesztési napló
+
+Ez az oldal a kijelző grafikai és háttérképes fejlesztéséről folytatott beszélgetés és a kapcsolódó megvalósítások időrendi kivonata. Az aktuális állapot és a projekt általános adatai a [README.md](./README.md) fájlban találhatók.
+
+## Kiindulási cél
+
+1. A kijelző alapműködése elkészült; a grafika és a képek megjelenítése lett a következő fejlesztési lépés.
+2. A folytatáshoz a `master` ágból létrejött a `feature/epd-background-images` ág.
+3. A háttérkép adja az oldalak grafikai keretét; a különböző oldalak később külön hátteret kaphatnak.
+
+## Memóriakorlátok
+
+4. A célhardver STM32F072CBT6, 128 KB fizikai Flash-sel és 16 KB SRAM-mal. A projekt linker-scriptje jelenleg 64 KB-ra korlátozza az alkalmazást.
+5. A 800×480-as, tömörítetlen, 1 bites kép 48 000 bájt. Ez a firmware méretével együtt a jelenlegi 64 KB-os linkerkeretbe nem fér bele. Két háttérkép a 128 KB-os fizikai Flash-ben is kevés tartalékot hagyna.
+6. A korlátok és a lehetséges megoldások — tömörítés, kevesebb háttérkép vagy nagyobb memóriájú MCU — a README-ben rögzítve lettek.
+7. A teljes képernyős SRAM-framebuffer nem használható, mert egyetlen 48 KB-os képkocka is nagyobb a rendelkezésre álló SRAM-nál. A képadatok soronként, 100 bájtos sorbufferrel kerülnek feldolgozásra.
+
+## Háttér és részleges frissítés
+
+8. A működési elv szerint az oldal háttere egyszer töltődik be teljes frissítéssel. Ezután a változó mezők a saját koordinátájukra rajzolódnak; oldalváltáskor másik háttér töltődik be.
+9. A változó adatok frissítéséhez csak az érintett képernyőterületet kell újrarajzolni és frissíteni, mivel az e-paper teljes frissítése lassú.
+10. Elkészült a soronként csomagolt, MSB-first, 1 bites bitmap API (`1` = fekete, `0` = fehér), valamint a Flash-ben tárolható oldalháttér betöltése.
+11. A részleges frissítés a háttérből és az aktuális dinamikus elemekből építi újra az érintett téglalapot. Az X-koordinátákat byte-határra igazítja; a frissítési ablakban megőrzendő többi változó elemet is újra sorba kell állítani.
+12. Fix szélességű szöveg- és numerikus mezők készültek. Ezek a mező teljes területét újrarajzolják, így a rövidebb új érték nem hagyja meg a korábbi karakterek maradványait.
+13. A háttérbitmap hardveres tesztjéhez külön egyszínű háttérbetöltő is készült, amely nem foglal 48 KB Flash-t.
+
+## Hardveres teszt és korrekciók
+
+14. A tesztképernyő 5 másodpercenként változtatja a szám- és szövegértékeket, majd `RefreshPartial` hívással frissít. A projektgazda megerősítette, hogy a részleges frissítés működik.
+15. Az első hardveres próbán a teljes és részleges kép fekete háttérrel, fehér szöveggel jelent meg. A renderer belső `1` = fekete képkódolása és a panel RAM-polaritása közötti eltérést a teljes és részleges adatküldés közös pontján kellett korrigálni.
+16. A javított firmware ST-Linkkel fel lett programozva, visszaellenőrzése és újraindítása sikeres volt. A projektgazda ezután a fehér háttér/fekete szöveg helyes megjelenését igazolta.
+17. A képernyőn megjelenő első teljes indulás időtartama az EPD inicializálásának kezdetétől az első teljes kirajzolás végéig értendő. A részleges időmező a `RefreshPartial` hívást és a BUSY-jel lefutását méri; az eredmény a következő részleges frissítéskor jelenik meg.
+18. Az aktuális hardveres mérési eredmény: első indulás körülbelül **3,93 s**, részleges frissítés körülbelül **520 ms**.
+
+## Jelenlegi állapot és nyitott feladatok
+
+- A firmware fordítása és linkelése sikeres; a legutóbbi tesztbuild mérete 27 316 B text, 20 B data és 3 084 B BSS.
+- A teljes és részleges frissítés polaritását, valamint az időmezők megjelenését a projektgazda ellenőrizte.
+- A tényleges, Flash-ben tárolt háttérbitmap vizuális hardvertesztje még hátravan.
+- A többoldalas UI, a GT911 érintéskezelés és az okosotthon-adatok feldolgozása még nincs implementálva.
