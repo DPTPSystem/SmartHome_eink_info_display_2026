@@ -7,7 +7,7 @@
 #define EPD_UC8179_WIDTH 800U
 #define EPD_UC8179_HEIGHT 480U
 /* Fixed-size staging keeps frame composition within the F072 SRAM budget. */
-#define EPD_UC8179_MAX_FRAME_ITEMS 16U
+#define EPD_UC8179_MAX_FRAME_ITEMS 24U
 #define EPD_UC8179_MAX_TEXT_BYTES 64U
 
 typedef enum
@@ -89,6 +89,13 @@ typedef struct
 } EPD_UC8179;
 
 EPD_UC8179_Status EPD_UC8179_Init(EPD_UC8179 *display, const EPD_UC8179_Port *port);
+/*
+ * Selects a backing bitmap for future full and partial refreshes without
+ * immediately drawing it. The bitmap must remain valid while the page is active.
+ */
+EPD_UC8179_Status EPD_UC8179_SetPageBackground(EPD_UC8179 *display,
+                                               const uint8_t *pixels,
+                                               uint32_t pixel_data_size);
 /*
  * Loads and fully refreshes an 800x480 page background (MSB first; 1 = black).
  * The bitmap must remain valid while the page is active.

@@ -1,0 +1,22 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "stlinkgdbtarget",
+      "request": "launch",
+      "name": "SmartHome_2026: Build + Flash with ST-LINK",
+      "cwd": "${workspaceFolder}\\STM32F072\\SmartHome_2026",
+      "preBuild": "",
+      "preLaunchTask": "Build SmartHome_2026",
+      "runEntry": "main",
+      "deviceName": "STM32F072CBT6",
+      "deviceCore": "Cortex-M0",
+      "imagesAndSymbols": [
+        {
+          "imageFileName": "${workspaceFolder}\\STM32F072\\SmartHome_2026\\Debug\\SmartHome_2026.elf",
+          "symbolFileName": "${workspaceFolder}\\STM32F072\\SmartHome_2026\\Debug\\SmartHome_2026.elf"
+        }
+      ]
+    }
+  ]
+}

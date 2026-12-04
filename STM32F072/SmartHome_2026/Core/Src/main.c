@@ -21,6 +21,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "bg800x480_1bit.h"
 #include "epd_uc8179.h"
 #include "epd_uc8179_port_stm32f0.h"
 
@@ -58,242 +59,108 @@ static void MX_SPI1_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-static EPD_UC8179_Status draw_partial_test_screen(void)
+static EPD_UC8179_Status draw_first_page(void)
 {
-  EPD_UC8179_Status status = EPD_UC8179_BeginFrame(&epd_display,
-                                                   EPD_UC8179_COLOR_WHITE);
-
-  if (status != EPD_UC8179_OK)
+  /* Demo readings; replace these with RTC and sensor data when available. */
+  static const struct
   {
-    return status;
-  }
-  status = EPD_UC8179_DrawText(&epd_display,
-                               "PARTIAL REFRESH TEST",
-                               170U,
-                               28U,
-                               EPD_UC8179_TEXT_SIZE_32,
-                               EPD_UC8179_COLOR_BLACK);
-  if (status != EPD_UC8179_OK)
+    uint16_t x;
+    uint16_t y;
+    uint16_t width;
+    EPD_UC8179_TextSize size;
+    float value;
+  } values[] =
   {
-    return status;
-  }
-  status = EPD_UC8179_DrawText(&epd_display,
-                               "Values change every five seconds",
-                               190U,
-                               90U,
-                               EPD_UC8179_TEXT_SIZE_16,
-                               EPD_UC8179_COLOR_BLACK);
-  if (status != EPD_UC8179_OK)
-  {
-    return status;
-  }
-  status = EPD_UC8179_DrawText(&epd_display,
-                               "UINT32:",
-                               40U,
-                               190U,
-                               EPD_UC8179_TEXT_SIZE_24,
-                               EPD_UC8179_COLOR_BLACK);
-  if (status != EPD_UC8179_OK)
-  {
-    return status;
-  }
-  status = EPD_UC8179_DrawText(&epd_display,
-                               "FLOAT:",
-                               40U,
-                               240U,
-                               EPD_UC8179_TEXT_SIZE_24,
-                               EPD_UC8179_COLOR_BLACK);
-  if (status != EPD_UC8179_OK)
-  {
-    return status;
-  }
-  status = EPD_UC8179_DrawText(&epd_display,
-                               "MESSAGE:",
-                               40U,
-                               290U,
-                               EPD_UC8179_TEXT_SIZE_24,
-                               EPD_UC8179_COLOR_BLACK);
-  if (status != EPD_UC8179_OK)
-  {
-    return status;
-  }
-  status = EPD_UC8179_DrawUInt32Field(&epd_display,
-                                      UINT32_MAX,
-                                      210U,
-                                      190U,
-                                      200U,
-                                      EPD_UC8179_TEXT_SIZE_24,
-                                      EPD_UC8179_COLOR_BLACK);
-  if (status != EPD_UC8179_OK)
-  {
-    return status;
-  }
-  status = EPD_UC8179_DrawFloatField(&epd_display,
-                                     -123.4f,
-                                     1U,
-                                     210U,
-                                     240U,
-                                     200U,
-                                     EPD_UC8179_TEXT_SIZE_24,
-                                     EPD_UC8179_COLOR_BLACK);
-  if (status != EPD_UC8179_OK)
-  {
-    return status;
-  }
-  status = EPD_UC8179_DrawTextField(&epd_display,
-                                    "LONG: WAITING FOR UPDATE",
-                                    210U,
-                                    290U,
-                                    500U,
-                                    EPD_UC8179_TEXT_SIZE_24,
-                                    EPD_UC8179_COLOR_BLACK);
-  if (status != EPD_UC8179_OK)
-  {
-    return status;
-  }
-  status = EPD_UC8179_DrawText(&epd_display,
-                               "FULL INIT (s):",
-                               40U,
-                               340U,
-                               EPD_UC8179_TEXT_SIZE_16,
-                               EPD_UC8179_COLOR_BLACK);
-  if (status != EPD_UC8179_OK)
-  {
-    return status;
-  }
-  status = EPD_UC8179_DrawText(&epd_display,
-                               "PREV PART ms:",
-                               40U,
-                               390U,
-                               EPD_UC8179_TEXT_SIZE_16,
-                               EPD_UC8179_COLOR_BLACK);
-  if (status != EPD_UC8179_OK)
-  {
-    return status;
-  }
-  status = EPD_UC8179_DrawTextField(&epd_display,
-                                    "WAITING",
-                                    210U,
-                                    340U,
-                                    200U,
-                                    EPD_UC8179_TEXT_SIZE_24,
-                                    EPD_UC8179_COLOR_BLACK);
-  if (status != EPD_UC8179_OK)
-  {
-    return status;
-  }
-  status = EPD_UC8179_DrawTextField(&epd_display,
-                                    "WAITING",
-                                    210U,
-                                    390U,
-                                    200U,
-                                    EPD_UC8179_TEXT_SIZE_24,
-                                    EPD_UC8179_COLOR_BLACK);
-  if (status != EPD_UC8179_OK)
-  {
-    return status;
-  }
-
-  return EPD_UC8179_Refresh(&epd_display);
-}
-
-static EPD_UC8179_Status draw_partial_test_update(bool show_long_values,
-                                                  float full_init_seconds,
-                                                  bool has_previous_partial_time,
-                                                  uint32_t previous_partial_ms,
-                                                  uint32_t *partial_duration_ms)
-{
+    {120U, 160U, 60U, EPD_UC8179_TEXT_SIZE_16, 21.5f},
+    {120U, 196U, 60U, EPD_UC8179_TEXT_SIZE_16, 48.0f},
+    {310U, 160U, 60U, EPD_UC8179_TEXT_SIZE_16, -2.3f},
+    {310U, 196U, 60U, EPD_UC8179_TEXT_SIZE_16, 73.1f},
+    {202U, 250U, 60U, EPD_UC8179_TEXT_SIZE_16, 28.5f},
+    {202U, 368U, 60U, EPD_UC8179_TEXT_SIZE_16, 33.2f},
+    {270U, 250U, 60U, EPD_UC8179_TEXT_SIZE_16, 24.7f},
+    {270U, 368U, 60U, EPD_UC8179_TEXT_SIZE_16, 26.2f},
+    {248U, 310U, 30U, EPD_UC8179_TEXT_SIZE_8, 1.5},
+    { 37U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 27.1f},
+    {120U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 21.8f},
+    {203U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 22.0f},
+    {286U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 21.7f},
+    {369U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 21.5f},
+    {452U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 20.4f},
+    {535U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 19.8f},
+    {618U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 22.3f},
+    {702U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 18.0f}
+  };
   EPD_UC8179_Status status;
 
-  if (partial_duration_ms == NULL)
+  status = EPD_UC8179_SetPageBackground(&epd_display,
+                                        bg800x480_1bit,
+                                        sizeof(bg800x480_1bit));
+  if (status != EPD_UC8179_OK)
   {
-    return EPD_UC8179_INVALID_ARGUMENT;
+    return status;
   }
   status = EPD_UC8179_BeginFrame(&epd_display, EPD_UC8179_COLOR_WHITE);
   if (status != EPD_UC8179_OK)
   {
     return status;
   }
-  status = EPD_UC8179_DrawUInt32Field(&epd_display,
-                                      show_long_values ? UINT32_MAX : 7U,
-                                      210U,
-                                      190U,
-                                      200U,
-                                      EPD_UC8179_TEXT_SIZE_24,
-                                      EPD_UC8179_COLOR_BLACK);
-  if (status != EPD_UC8179_OK)
-  {
-    return status;
-  }
-  status = EPD_UC8179_DrawFloatField(&epd_display,
-                                     show_long_values ? -123.4f : 8.9f,
-                                     1U,
-                                     210U,
-                                     240U,
-                                     200U,
-                                     EPD_UC8179_TEXT_SIZE_24,
-                                     EPD_UC8179_COLOR_BLACK);
-  if (status != EPD_UC8179_OK)
-  {
-    return status;
-  }
+
   status = EPD_UC8179_DrawTextField(&epd_display,
-                                    show_long_values ?
-                                      "LONG: WAITING FOR UPDATE" :
-                                      "SHORT: UPDATED",
-                                    210U,
-                                    290U,
-                                    500U,
-                                    EPD_UC8179_TEXT_SIZE_24,
+                                    "19:07:03",
+                                    50U,
+                                    15U,
+                                    338U,
+                                    EPD_UC8179_TEXT_SIZE_32,
                                     EPD_UC8179_COLOR_BLACK);
   if (status != EPD_UC8179_OK)
   {
     return status;
   }
-  status = EPD_UC8179_DrawFloatField(&epd_display,
-                                     full_init_seconds,
-                                     2U,
-                                     210U,
-                                     340U,
-                                     200U,
-                                     EPD_UC8179_TEXT_SIZE_24,
-                                     EPD_UC8179_COLOR_BLACK);
+  status = EPD_UC8179_DrawTextField(&epd_display,
+                                    "2026-12-04 Péntek",
+                                    50U,
+                                    80U,
+                                    338U,
+                                    EPD_UC8179_TEXT_SIZE_16,
+                                    EPD_UC8179_COLOR_BLACK);
   if (status != EPD_UC8179_OK)
   {
     return status;
   }
-  if (has_previous_partial_time)
-  {
-    status = EPD_UC8179_DrawUInt32Field(&epd_display,
-                                        previous_partial_ms,
-                                        210U,
-                                        390U,
-                                        200U,
-                                        EPD_UC8179_TEXT_SIZE_24,
-                                        EPD_UC8179_COLOR_BLACK);
-  }
-  else
-  {
-    status = EPD_UC8179_DrawTextField(&epd_display,
-                                      "WAITING",
-                                      210U,
-                                      390U,
-                                      200U,
-                                      EPD_UC8179_TEXT_SIZE_24,
-                                      EPD_UC8179_COLOR_BLACK);
-  }
+  status = EPD_UC8179_DrawTextField(&epd_display,
+                                    "HOSZIVATTYU: MUKODIK",
+                                    410U,
+                                    250U,
+                                    330U,
+                                    EPD_UC8179_TEXT_SIZE_16,
+                                    EPD_UC8179_COLOR_BLACK);
   if (status != EPD_UC8179_OK)
   {
     return status;
+  }
+  for (uint8_t index = 0U;
+       index < (uint8_t)(sizeof(values) / sizeof(values[0]));
+       index++)
+  {
+    status = EPD_UC8179_DrawFloatField(&epd_display,
+                                       values[index].value,
+                                       1U,
+                                       values[index].x,
+                                       values[index].y,
+                                       values[index].width,
+                                       values[index].size,
+                                       EPD_UC8179_COLOR_BLACK);
+    if (status != EPD_UC8179_OK)
+    {
+      return status;
+    }
   }
 
-  {
-    uint32_t refresh_start_tick = HAL_GetTick();
-    status = EPD_UC8179_RefreshPartial(&epd_display);
-    *partial_duration_ms = HAL_GetTick() - refresh_start_tick;
-  }
-  return status;
+  return EPD_UC8179_Refresh(&epd_display);
 }
+
+/* TODO: Add GT911 touch handling for button 1 (762,401)-(787,426)
+ * and button 2 (762,442)-(787,467) when the touch panel is available. */
 /* USER CODE END 0 */
 
 /**
@@ -304,13 +171,6 @@ int main(void)
 {
   /* USER CODE BEGIN 1 */
   EPD_UC8179_Port epd_port;
-  uint32_t epd_init_start_tick;
-  uint32_t full_init_duration_ms;
-  uint32_t last_partial_duration_ms = 0U;
-  uint32_t last_partial_update;
-  bool show_long_values = true;
-  bool has_previous_partial_time = false;
-  float full_init_duration_seconds;
 
   /* USER CODE END 1 */
 
@@ -336,24 +196,15 @@ int main(void)
   /* USER CODE BEGIN 2 */
 
   epd_port = EPD_UC8179_STM32F0_GetPort();
-  epd_init_start_tick = HAL_GetTick();
   if (EPD_UC8179_Init(&epd_display, &epd_port) != EPD_UC8179_OK)
   {
     Error_Handler();
   }
 
-  if (EPD_UC8179_LoadSolidPageBackground(&epd_display,
-                                         EPD_UC8179_COLOR_WHITE) != EPD_UC8179_OK)
+  if (draw_first_page() != EPD_UC8179_OK)
   {
     Error_Handler();
   }
-  if (draw_partial_test_screen() != EPD_UC8179_OK)
-  {
-    Error_Handler();
-  }
-  full_init_duration_ms = HAL_GetTick() - epd_init_start_tick;
-  full_init_duration_seconds = (float)full_init_duration_ms / 1000.0f;
-  last_partial_update = HAL_GetTick();
 
   /* USER CODE END 2 */
 
@@ -363,20 +214,6 @@ int main(void)
   {
     HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
     HAL_Delay(200U);
-    if ((uint32_t)(HAL_GetTick() - last_partial_update) >= 5000U)
-    {
-      show_long_values = !show_long_values;
-      if (draw_partial_test_update(show_long_values,
-                                   full_init_duration_seconds,
-                                   has_previous_partial_time,
-                                   last_partial_duration_ms,
-                                   &last_partial_duration_ms) != EPD_UC8179_OK)
-      {
-        Error_Handler();
-      }
-      has_previous_partial_time = true;
-      last_partial_update = HAL_GetTick();
-    }
 
     /* USER CODE END WHILE */
 

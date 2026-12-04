@@ -34,7 +34,15 @@ Ez az oldal a kijelző grafikai és háttérképes fejlesztéséről folytatott 
 
 ## Jelenlegi állapot és nyitott feladatok
 
-- A firmware fordítása és linkelése sikeres; a legutóbbi tesztbuild mérete 27 316 B text, 20 B data és 3 084 B BSS.
+- A háttérkép előtti firmware tesztbuild mérete 27 316 B text, 20 B data és 3 084 B BSS. Az új képpel a build 71 704 B text, 20 B data és 3 772 B BSS.
 - A teljes és részleges frissítés polaritását, valamint az időmezők megjelenését a projektgazda ellenőrizte.
 - A tényleges, Flash-ben tárolt háttérbitmap vizuális hardvertesztje még hátravan.
 - A többoldalas UI, a GT911 érintéskezelés és az okosotthon-adatok feldolgozása még nincs implementálva.
+
+## Első oldal háttérképe és mezői — 2026-12-04
+
+19. A feltöltött `IMG/bg800x480.bmp` 800×480-as, fekete-fehér palettájú kép; 48 000 bájtos, MSB-first 1 bites C-tömb készült belőle a UC8179 driver formátumához.
+20. Az első oldal a háttérképet és a mezőket egy teljes frissítéssel rajzolja ki. A háttér bitmapre mutató oldalháttér-regisztráció lehetővé teszi, hogy a későbbi részleges frissítés az eredeti képből építse újra az érintett területet.
+21. A `main.c` a megadott idő-, dátum-, hőmérséklet-, páratartalom- és szabad szövegkoordinátákon tesztértékeket rajzol. Ezek még nem RTC- vagy szenzoradatok. A kilenc alsó hőmérsékletmező 34 pixeles, a fő mérési mezők 60 pixeles keretet kapnak.
+22. A GT911 még nincs bekötve; a két megadott gombterület TODO-kommentként szerepel a `main.c`-ben.
+23. A projekt MCU-célja és linker Flash-mérete a tényleges STM32F072CBTx, 128 KB fizikai Flash méretéhez igazodott. Az új képpel a build 71 724 B Flash-t használ; egy második teljes háttér további 48 000 B-ot igényelne, kb. 11 KiB tartalékot hagyva.

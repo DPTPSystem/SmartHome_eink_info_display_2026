@@ -182,6 +182,30 @@ EPD_UC8179_Status EPD_UC8179_Init(EPD_UC8179 *display, const EPD_UC8179_Port *po
   return EPD_UC8179_OK;
 }
 
+EPD_UC8179_Status EPD_UC8179_SetPageBackground(EPD_UC8179 *display,
+                                               const uint8_t *pixels,
+                                               uint32_t pixel_data_size)
+{
+  if ((display == NULL) || (pixels == NULL) ||
+      (pixel_data_size < EPD_PAGE_BITMAP_BYTES))
+  {
+    return EPD_UC8179_INVALID_ARGUMENT;
+  }
+  if (!display->initialized)
+  {
+    return EPD_UC8179_NOT_INITIALIZED;
+  }
+  if (display->frame_open)
+  {
+    return EPD_UC8179_INVALID_STATE;
+  }
+
+  display->page_background = pixels;
+  display->page_background_color = EPD_UC8179_COLOR_WHITE;
+  display->page_background_loaded = true;
+  return EPD_UC8179_OK;
+}
+
 static EPD_UC8179_Status configure_panel_mode(EPD_UC8179 *display, bool partial)
 {
   static const uint8_t panel_setting[] = {0x1FU};
@@ -1126,32 +1150,38 @@ EPD_UC8179_Status EPD_UC8179_Refresh(EPD_UC8179 *display)
   }
 
   render_from_page = display->page_background_loaded;
-  if (display->partial_mode_initialized)
+  status = configure_panel_mode(display, false);
+  if (status != EPD_UC8179_OK)
   {
-    status = configure_panel_mode(display, false);
-    if (status != EPD_UC8179_OK)
-    {
-      goto failed;
-    }
+    goto failed;
   }
 
   background = (display->frame_background == EPD_UC8179_COLOR_BLACK) ? 0xFFU : 0x00U;
-  if (!render_from_page)
+  status = write_command(display, 0x10U);
+  if (status != EPD_UC8179_OK)
   {
-    memset(row, background, sizeof(row));
+    goto failed;
+  }
+  for (uint16_t screen_y = 0U; screen_y < EPD_UC8179_HEIGHT; screen_y++)
+  {
+    if (render_from_page && (display->page_background != NULL))
+    {
+      memcpy(row,
+             &display->page_background[(uint32_t)screen_y * EPD_ROW_BYTES],
+             sizeof(row));
+    }
+    else
+    {
+      uint8_t base_color = render_from_page ?
+        ((display->page_background_color == EPD_UC8179_COLOR_BLACK) ? 0xFFU : 0x00U) :
+        background;
+      memset(row, base_color, sizeof(row));
+    }
     convert_row_to_panel_polarity(row, sizeof(row));
-    status = write_command(display, 0x10U);
+    status = write_bytes(display, true, row, sizeof(row));
     if (status != EPD_UC8179_OK)
     {
       goto failed;
-    }
-    for (uint16_t screen_y = 0U; screen_y < EPD_UC8179_HEIGHT; screen_y++)
-    {
-      status = write_bytes(display, true, row, sizeof(row));
-      if (status != EPD_UC8179_OK)
-      {
-        goto failed;
-      }
     }
   }
 

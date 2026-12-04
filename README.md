@@ -8,7 +8,7 @@
 * email:		don_peter[kukac]freemail[pont]hu
 * device:		Special adapter and develop device
 * platform:		STM32CubeMX 6.4, STM32CubeIDE 1.14.1, C Code
-* mcu:		STM32F072CBT6, ARM Cortex-M0, 48 MHz, 16 KB SRAM, 128 KB Flash (a linker-script jelenleg 64 KB-ra korlátoz)
+* mcu:		STM32F072CBT6, ARM Cortex-M0, 48 MHz, 16 KB SRAM, 128 KB Flash (a linker-script 128 KB-ra konfigurálva)
 * AI-assisted development: GitHub Copilot (Copilot SDK in VS Code)
 * AI model:		GPT-6 Luna via Copilot Fusion (may vary by session; SDK release version not exposed)
 
@@ -50,14 +50,18 @@ Nem titkolt célom a saját szorakoztatásom mellett a megváltozott világ (202
 
 # Fejlesztési állapot
 
-*Utolsó frissítés: 2026-12-03 · Fejlesztési ág: `feature/epd-background-images`*
+*Utolsó frissítés: 2026-12-04 · Fejlesztési ág: `feature/epd-background-images`*
 
-- **Hardver:** STM32F072CBT6, 16 KB SRAM, 128 KB Flash; a linker-script 64 KB-ra korlátozza az alkalmazást.
+- **Hardver:** STM32F072CBT6, 16 KB SRAM, 128 KB Flash; a linker-script a teljes 128 KB-ot engedélyezi.
 - **Kijelző:** a UC8179 driver szöveget és 1 bites bitmapet rajzol. A képkocka 100 bájtos sorbufferrel készül, teljes framebuffer nélkül.
-- **Háttér és frissítés:** az oldalháttér egyszer töltődik be; a változó mezők fix szélességgel, részleges frissítéssel frissülnek. A polaritást és a részleges frissítést a projektgazda hardveren ellenőrizte.
-- **Mért idők:** első indulás kb. **3,93 s**, részleges frissítés kb. **520 ms**. A tesztképernyő 5 másodpercenként változó értékeket mutat.
-- **Memória:** egy 800×480-as, tömörítetlen 1 bites háttér 48 KB. A tesztfirmware 27,3 KB; egy háttérrel együtt túllépi a jelenlegi 64 KB-os linkerkeretet. Két háttér a fizikai 128 KB-ból is csak kb. 7,7 KB szabad helyet hagyna.
-- **Hátravan:** Flash-ben tárolt háttérbitmap vizuális tesztje, többoldalas felület, érintéskezelés és okosotthon-adatok feldolgozása.
+- **Háttér és frissítés:** az első lap 800×480-as, 1 bites háttérképe Flash-ben van; a változó mezők fix szélességgel, részleges frissítéssel frissíthetők. A polaritást és a részleges frissítést a projektgazda hardveren ellenőrizte.
+- **Mért idők:** a korábbi tesztben első indulás kb. **3,93 s**, részleges frissítés kb. **520 ms**.
+- **Memória:** a háttér 48 000 B; a mostani firmware a képpel együtt 71 724 B Flash-t használ. Egy második teljes háttérrel kb. 11 KiB maradna a 128 KiB-ból.
+- **Hátravan:** háttérkép hardveres ellenőrzése, RTC- és szenzoradatok bekötése, többoldalas felület és érintéskezelés.
+
+## Fordítás és hibakeresés VS Code-ban
+
+A projekt gyökérmappáját nyisd meg a VS Code-ban, majd a **Run and Debug** panelen válaszd a `SmartHome_2026: Build + Flash with ST-LINK` konfigurációt, és indítsd `F5`-tel. A konfiguráció a CubeIDE Makefile-jával fordít, majd az ST-LINK debuggerrel tölti be az ELF fájlt. Más CubeIDE-telepítési útvonal esetén a `.vscode/tasks.json` eszközútvonalait módosítani kell.
 
 ## Fejlesztési napló
 
