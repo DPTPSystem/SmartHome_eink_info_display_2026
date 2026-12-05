@@ -42,6 +42,8 @@
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
+RTC_HandleTypeDef hrtc;
+
 SPI_HandleTypeDef hspi1;
 
 /* USER CODE BEGIN PV */
@@ -53,14 +55,217 @@ static EPD_UC8179 epd_display;
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_SPI1_Init(void);
+static void MX_RTC_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+static uint8_t displayed_hour;
+static uint8_t displayed_minute;
+static uint8_t displayed_year;
+static uint8_t displayed_month;
+static uint8_t displayed_date;
+static uint8_t displayed_weekday;
+
+static bool is_valid_rtc_calendar(const RTC_TimeTypeDef *time,
+                                  const RTC_DateTypeDef *date)
+{
+  return (time->Hours <= 23U) && (time->Minutes <= 59U) &&
+         (date->Year <= 99U) && (date->Month >= 1U) && (date->Month <= 12U) &&
+         (date->Date >= 1U) && (date->Date <= 31U) &&
+         (date->WeekDay >= RTC_WEEKDAY_MONDAY) &&
+         (date->WeekDay <= RTC_WEEKDAY_SUNDAY);
+}
+
+static bool capture_existing_rtc(RTC_TimeTypeDef *time, RTC_DateTypeDef *date)
+{
+  if (__HAL_RCC_GET_RTC_SOURCE() != RCC_RTCCLKSOURCE_LSI)
+  {
+    return false;
+  }
+
+  hrtc.Instance = RTC;
+  if (HAL_RTC_GetTime(&hrtc, time, RTC_FORMAT_BIN) != HAL_OK)
+  {
+    return false;
+  }
+  if (HAL_RTC_GetDate(&hrtc, date, RTC_FORMAT_BIN) != HAL_OK)
+  {
+    return false;
+  }
+
+  return is_valid_rtc_calendar(time, date);
+}
+
+static void remember_displayed_rtc(const RTC_TimeTypeDef *time,
+                                   const RTC_DateTypeDef *date)
+{
+  displayed_hour = time->Hours;
+  displayed_minute = time->Minutes;
+  displayed_year = date->Year;
+  displayed_month = date->Month;
+  displayed_date = date->Date;
+  displayed_weekday = date->WeekDay;
+}
+
+static void read_current_rtc(RTC_TimeTypeDef *time, RTC_DateTypeDef *date)
+{
+  if (HAL_RTC_GetTime(&hrtc, time, RTC_FORMAT_BIN) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_RTC_GetDate(&hrtc, date, RTC_FORMAT_BIN) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (!is_valid_rtc_calendar(time, date))
+  {
+    Error_Handler();
+  }
+}
+
+static void write_two_digits(char *text, uint8_t value)
+{
+  text[0] = (char)('0' + (value / 10U));
+  text[1] = (char)('0' + (value % 10U));
+}
+
+static bool format_date_text(char *text, const RTC_DateTypeDef *date)
+{
+  static const char *const weekdays[] =
+  {
+    "", "Hétfő", "Kedd", "Szerda", "Csütörtök",
+    "Péntek", "Szombat", "Vasárnap"
+  };
+  const char *weekday;
+  uint8_t index = 0U;
+
+  if ((date->WeekDay < RTC_WEEKDAY_MONDAY) ||
+      (date->WeekDay > RTC_WEEKDAY_SUNDAY))
+  {
+    return false;
+  }
+
+  weekday = weekdays[date->WeekDay];
+  text[0] = '2';
+  text[1] = '0';
+  write_two_digits(&text[2], date->Year);
+  text[4] = '-';
+  write_two_digits(&text[5], date->Month);
+  text[7] = '-';
+  write_two_digits(&text[8], date->Date);
+  text[10] = ' ';
+  while (weekday[index] != '\0')
+  {
+    text[11U + index] = weekday[index];
+    index++;
+  }
+  text[11U + index] = '\0';
+
+  return true;
+}
+
+static void format_time_text(char *text, const RTC_TimeTypeDef *time)
+{
+  write_two_digits(&text[0], time->Hours);
+  text[2] = ':';
+  write_two_digits(&text[3], time->Minutes);
+  text[5] = '\0';
+}
+
+static EPD_UC8179_Status refresh_clock_fields(const RTC_TimeTypeDef *time,
+                                             const RTC_DateTypeDef *date,
+                                             bool refresh_time,
+                                             bool refresh_date)
+{
+  char time_text[6];
+  char date_text[32];
+  EPD_UC8179_Status status;
+
+  status = EPD_UC8179_BeginFrame(&epd_display, EPD_UC8179_COLOR_WHITE);
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+
+  if (refresh_time)
+  {
+    format_time_text(time_text, time);
+    status = EPD_UC8179_DrawTextField(&epd_display,
+                                      time_text,
+                                      50U,
+                                      15U,
+                                      144U,
+                                      EPD_UC8179_TEXT_SIZE_32,
+                                      EPD_UC8179_COLOR_BLACK);
+    if (status != EPD_UC8179_OK)
+    {
+      return status;
+    }
+  }
+
+  if (refresh_date)
+  {
+    if (!format_date_text(date_text, date))
+    {
+      return EPD_UC8179_INVALID_TEXT;
+    }
+    status = EPD_UC8179_DrawTextField(&epd_display,
+                                      date_text,
+                                      50U,
+                                      80U,
+                                      338U,
+                                      EPD_UC8179_TEXT_SIZE_16,
+                                      EPD_UC8179_COLOR_BLACK);
+    if (status != EPD_UC8179_OK)
+    {
+      return status;
+    }
+  }
+
+  return EPD_UC8179_RefreshPartial(&epd_display);
+}
+
+static EPD_UC8179_Status update_clock_display(void)
+{
+  RTC_TimeTypeDef current_time = {0};
+  RTC_DateTypeDef current_date = {0};
+  bool refresh_time;
+  bool refresh_date;
+  EPD_UC8179_Status status;
+
+  read_current_rtc(&current_time, &current_date);
+  refresh_time = (current_time.Hours != displayed_hour) ||
+                 (current_time.Minutes != displayed_minute);
+  refresh_date = (current_date.Year != displayed_year) ||
+                 (current_date.Month != displayed_month) ||
+                 (current_date.Date != displayed_date) ||
+                 (current_date.WeekDay != displayed_weekday);
+
+  if (!refresh_time && !refresh_date)
+  {
+    return EPD_UC8179_OK;
+  }
+
+  status = refresh_clock_fields(&current_time,
+                                &current_date,
+                                refresh_time,
+                                refresh_date);
+  if (status == EPD_UC8179_OK)
+  {
+    remember_displayed_rtc(&current_time, &current_date);
+  }
+  return status;
+}
+
 static EPD_UC8179_Status draw_first_page(void)
 {
+  RTC_TimeTypeDef current_time = {0};
+  RTC_DateTypeDef current_date = {0};
+  char time_text[6];
+  char date_text[32];
   /* Demo readings; replace these with RTC and sensor data when available. */
   static const struct
   {
@@ -92,6 +297,13 @@ static EPD_UC8179_Status draw_first_page(void)
   };
   EPD_UC8179_Status status;
 
+  read_current_rtc(&current_time, &current_date);
+  if (!format_date_text(date_text, &current_date))
+  {
+    return EPD_UC8179_INVALID_TEXT;
+  }
+  format_time_text(time_text, &current_time);
+
   status = EPD_UC8179_SetPageBackground(&epd_display,
                                         bg800x480_1bit,
                                         sizeof(bg800x480_1bit));
@@ -106,10 +318,10 @@ static EPD_UC8179_Status draw_first_page(void)
   }
 
   status = EPD_UC8179_DrawTextField(&epd_display,
-                                    "19:07:03",
+                                    time_text,
                                     50U,
                                     15U,
-                                    338U,
+                                    144U,
                                     EPD_UC8179_TEXT_SIZE_32,
                                     EPD_UC8179_COLOR_BLACK);
   if (status != EPD_UC8179_OK)
@@ -117,7 +329,7 @@ static EPD_UC8179_Status draw_first_page(void)
     return status;
   }
   status = EPD_UC8179_DrawTextField(&epd_display,
-                                    "2026-12-04 Péntek",
+                                    date_text,
                                     50U,
                                     80U,
                                     338U,
@@ -156,7 +368,12 @@ static EPD_UC8179_Status draw_first_page(void)
     }
   }
 
-  return EPD_UC8179_Refresh(&epd_display);
+  status = EPD_UC8179_Refresh(&epd_display);
+  if (status == EPD_UC8179_OK)
+  {
+    remember_displayed_rtc(&current_time, &current_date);
+  }
+  return status;
 }
 
 /* TODO: Add GT911 touch handling for button 1 (762,401)-(787,426)
@@ -171,6 +388,10 @@ int main(void)
 {
   /* USER CODE BEGIN 1 */
   EPD_UC8179_Port epd_port;
+  RTC_TimeTypeDef previous_rtc_time = {0};
+  RTC_DateTypeDef previous_rtc_date = {0};
+  bool restore_rtc_calendar;
+  uint32_t last_rtc_poll;
 
   /* USER CODE END 1 */
 
@@ -180,7 +401,8 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-
+  restore_rtc_calendar = capture_existing_rtc(&previous_rtc_time,
+                                              &previous_rtc_date);
   /* USER CODE END Init */
 
   /* Configure the system clock */
@@ -193,7 +415,19 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_SPI1_Init();
+  MX_RTC_Init();
   /* USER CODE BEGIN 2 */
+  if (restore_rtc_calendar)
+  {
+    if (HAL_RTC_SetTime(&hrtc, &previous_rtc_time, RTC_FORMAT_BIN) != HAL_OK)
+    {
+      Error_Handler();
+    }
+    if (HAL_RTC_SetDate(&hrtc, &previous_rtc_date, RTC_FORMAT_BIN) != HAL_OK)
+    {
+      Error_Handler();
+    }
+  }
 
   epd_port = EPD_UC8179_STM32F0_GetPort();
   if (EPD_UC8179_Init(&epd_display, &epd_port) != EPD_UC8179_OK)
@@ -205,6 +439,7 @@ int main(void)
   {
     Error_Handler();
   }
+  last_rtc_poll = HAL_GetTick();
 
   /* USER CODE END 2 */
 
@@ -213,6 +448,14 @@ int main(void)
   while (1)
   {
     HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+    if ((HAL_GetTick() - last_rtc_poll) >= 1000U)
+    {
+      last_rtc_poll = HAL_GetTick();
+      if (update_clock_display() != EPD_UC8179_OK)
+      {
+        Error_Handler();
+      }
+    }
     HAL_Delay(200U);
 
     /* USER CODE END WHILE */
@@ -230,12 +473,14 @@ void SystemClock_Config(void)
 {
   RCC_OscInitTypeDef RCC_OscInitStruct = {0};
   RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
+  RCC_PeriphCLKInitTypeDef PeriphClkInit = {0};
 
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI48;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI48|RCC_OSCILLATORTYPE_LSE;
   RCC_OscInitStruct.HSI48State = RCC_HSI48_ON;
+  RCC_OscInitStruct.LSEState = RCC_LSE_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_NONE;
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
@@ -253,6 +498,74 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
+  PeriphClkInit.PeriphClockSelection = RCC_PERIPHCLK_RTC;
+  PeriphClkInit.RTCClockSelection = RCC_RTCCLKSOURCE_LSE;
+  if (HAL_RCCEx_PeriphCLKConfig(&PeriphClkInit) != HAL_OK)
+  {
+    Error_Handler();
+  }
+}
+
+/**
+  * @brief RTC Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_RTC_Init(void)
+{
+
+  /* USER CODE BEGIN RTC_Init 0 */
+
+  /* USER CODE END RTC_Init 0 */
+
+  RTC_TimeTypeDef sTime = {0};
+  RTC_DateTypeDef sDate = {0};
+
+  /* USER CODE BEGIN RTC_Init 1 */
+
+  /* USER CODE END RTC_Init 1 */
+  /** Initialize RTC Only
+  */
+  hrtc.Instance = RTC;
+  hrtc.Init.HourFormat = RTC_HOURFORMAT_24;
+  hrtc.Init.AsynchPrediv = 127;
+  hrtc.Init.SynchPrediv = 255;
+  hrtc.Init.OutPut = RTC_OUTPUT_DISABLE;
+  hrtc.Init.OutPutPolarity = RTC_OUTPUT_POLARITY_HIGH;
+  hrtc.Init.OutPutType = RTC_OUTPUT_TYPE_OPENDRAIN;
+  if (HAL_RTC_Init(&hrtc) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  /* USER CODE BEGIN Check_RTC_BKUP */
+
+  /* USER CODE END Check_RTC_BKUP */
+
+  /** Initialize RTC and set the Time and Date
+  */
+  // sTime.Hours = 0x11;
+  // sTime.Minutes = 0x02;
+  // sTime.Seconds = 0x0;
+  // sTime.DayLightSaving = RTC_DAYLIGHTSAVING_NONE;
+  // sTime.StoreOperation = RTC_STOREOPERATION_RESET;
+  // if (HAL_RTC_SetTime(&hrtc, &sTime, RTC_FORMAT_BCD) != HAL_OK)
+  // {
+  //   Error_Handler();
+  // }
+  // sDate.WeekDay = RTC_WEEKDAY_SATURDAY;
+  // sDate.Month = RTC_MONTH_DECEMBER;
+  // sDate.Date = 0x5;
+  // sDate.Year = 0x26;
+
+  // if (HAL_RTC_SetDate(&hrtc, &sDate, RTC_FORMAT_BCD) != HAL_OK)
+  // {
+  //   Error_Handler();
+  // }
+  /* USER CODE BEGIN RTC_Init 2 */
+
+  /* USER CODE END RTC_Init 2 */
+
 }
 
 /**
@@ -313,8 +626,7 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GOMB_GPIO_Port, GOMB_Pin, GPIO_PIN_RESET);
-  HAL_GPIO_WritePin(SPI_CE_GPIO_Port, SPI_CE_Pin, GPIO_PIN_SET);
+  HAL_GPIO_WritePin(GPIOA, GOMB_Pin|SPI_CE_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOB, EinkRST_Pin|EinkDC_Pin, GPIO_PIN_RESET);

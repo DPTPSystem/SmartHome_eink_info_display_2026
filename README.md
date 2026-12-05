@@ -50,18 +50,22 @@ Nem titkolt célom a saját szorakoztatásom mellett a megváltozott világ (202
 
 # Fejlesztési állapot
 
-*Utolsó frissítés: 2026-12-04 · Fejlesztési ág: `feature/epd-background-images`*
+*Utolsó frissítés: 2026-12-05 · Fejlesztési ág: `feature/epd-background-images`*
 
 - **Hardver:** STM32F072CBT6, 16 KB SRAM, 128 KB Flash; a linker-script a teljes 128 KB-ot engedélyezi.
 - **Kijelző:** a UC8179 driver szöveget és 1 bites bitmapet rajzol. A képkocka 100 bájtos sorbufferrel készül, teljes framebuffer nélkül.
-- **Háttér és frissítés:** az első lap 800×480-as, 1 bites háttérképe Flash-ben van; a változó mezők fix szélességgel, részleges frissítéssel frissíthetők. A polaritást és a részleges frissítést a projektgazda hardveren ellenőrizte.
+- **Háttér és frissítés:** az első lap 800×480-as, 1 bites háttérképe Flash-ben van; a változó mezők fix szélességgel, részleges frissítéssel frissíthetők. Az RTC 32,768 kHz-es LSE kvarcról jár; az óra `HH:MM` formában percenként, a dátum napváltáskor frissül. Az első LSI→LSE átállás megőrzi a korábbi RTC-naptárat. A polaritást és a részleges frissítést a projektgazda hardveren ellenőrizte.
 - **Mért idők:** a korábbi tesztben első indulás kb. **3,93 s**, részleges frissítés kb. **520 ms**.
-- **Memória:** a háttér 48 000 B; a mostani firmware a képpel együtt 71 724 B Flash-t használ. Egy második teljes háttérrel kb. 11 KiB maradna a 128 KiB-ból.
-- **Hátravan:** háttérkép hardveres ellenőrzése, RTC- és szenzoradatok bekötése, többoldalas felület és érintéskezelés.
+- **Memória:** a háttér 48 000 B; a mostani firmware a képpel együtt 77 148 B Flash-t használ. Egy második teljes háttérrel kb. 5,8 KiB maradna a 128 KiB-ból.
+- **Hátravan:** az RTC-kijelzés hardveres ellenőrzése, szenzoradatok bekötése, többoldalas felület és érintéskezelés.
 
 ## Fordítás és hibakeresés VS Code-ban
 
 A projekt gyökérmappáját nyisd meg a VS Code-ban, majd a **Run and Debug** panelen válaszd a `SmartHome_2026: Build + Flash with ST-LINK` konfigurációt, és indítsd `F5`-tel. A konfiguráció a CubeIDE Makefile-jával fordít, majd az ST-LINK debuggerrel tölti be az ELF fájlt. Más CubeIDE-telepítési útvonal esetén a `.vscode/tasks.json` eszközútvonalait módosítani kell.
+
+## Háttérkép konvertálása
+
+Az `IMG\bg800x480.bmp` lecserélése után indítsd a `tools\bg800x480_converter\convert_bg800x480.bat` fájlt. Python 3-mal, külső csomagok nélkül újragenerálja a firmware `bg800x480_1bit.h` fájlját; a BMP mérete legyen pontosan 800×480.
 
 ## Fejlesztési napló
 
