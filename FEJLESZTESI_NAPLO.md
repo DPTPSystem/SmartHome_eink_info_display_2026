@@ -1,6 +1,6 @@
 # Fejlesztési napló
 
-Ez az oldal a kijelző grafikai és háttérképes fejlesztéséről folytatott beszélgetés és a kapcsolódó megvalósítások időrendi kivonata. Az aktuális állapot és a projekt általános adatai a [README.md](./README.md) fájlban találhatók.
+Ez az oldal a projekt fejlesztéséről folytatott beszélgetés és a kapcsolódó megvalósítások időrendi kivonata. Az aktuális állapot és a projekt általános adatai a [README.md](./README.md) fájlban találhatók.
 
 ## Kiindulási cél
 
@@ -48,3 +48,11 @@ Ez az oldal a kijelző grafikai és háttérképes fejlesztéséről folytatott 
 21. A `main.c` a megadott idő-, dátum-, hőmérséklet-, páratartalom- és szabad szövegkoordinátákon tesztértékeket rajzol. Ezek még nem RTC- vagy szenzoradatok. A kilenc alsó hőmérsékletmező 34 pixeles, a fő mérési mezők 60 pixeles keretet kapnak.
 22. A GT911 még nincs bekötve; a két megadott gombterület TODO-kommentként szerepel a `main.c`-ben.
 23. A projekt MCU-célja és linker Flash-mérete a tényleges STM32F072CBTx, 128 KB fizikai Flash méretéhez igazodott. Az új képpel a build 71 724 B Flash-t használ; egy második teljes háttér további 48 000 B-ot igényelne, kb. 11 KiB tartalékot hagyva.
+
+## Periféria-előkészítés és érintés — 2026-12-06
+
+24. A folytatáshoz létrejött a `feature/touch-sensing` fejlesztési ág.
+25. A CubeMX-ben engedélyezve lett az I2C1 a GT911 számára (PB6=SCL, PB7=SDA), valamint az SPI2 az nRF24L01 számára (PB10=SCK, PB14=MISO, PB15=MOSI). Az nRF24L01 CE/CSN/IRQ és a nyolc DS18B20 GPIO-lábkiosztása is bekerült.
+26. A GT911 INT lába PA12-re került, bemenetként belső felhúzással; a reset PA15-re került kimenetként. Az EXTI/NVIC és a GT911 illesztőprogram/érintéskezelés még nincs implementálva.
+27. Az RTC CubeMX által generált induláskori dátum- és időírása kikapcsolásra került, hogy az induló firmware ne állítsa vissza az RTC-t a generált alapértékekre.
+28. A Debug build sikeres: 78 496 B text, 20 B data, 3 996 B BSS. Fordítási hiba nem volt; figyelmeztetés maradt a nem használt `sTime`/`sDate` változókra és a linker RWX load szegmensére.

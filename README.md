@@ -50,14 +50,15 @@ Nem titkolt célom a saját szorakoztatásom mellett a megváltozott világ (202
 
 # Fejlesztési állapot
 
-*Utolsó frissítés: 2026-12-05 · Fejlesztési ág: `feature/epd-background-images`*
+*Utolsó frissítés: 2026-12-06 · Fejlesztési ág: `feature/touch-sensing`*
 
 - **Hardver:** STM32F072CBT6, 16 KB SRAM, 128 KB Flash; a linker-script a teljes 128 KB-ot engedélyezi.
+- **Periféria-előkészítés:** a CubeMX-ben az I2C1 (PB6/PB7) és az SPI2 (PB10/PB14/PB15) konfigurálva van. A GT911 INT (PA12) felhúzott bemenet, a reset (PA15) kimenet. Az nRF24L01 és a DS18B20 érzékelők lábkiosztása is rögzítve van, de a driverek még nincsenek integrálva. A GT911 megszakítása és érintéskezelése még nincs megvalósítva.
 - **Kijelző:** a UC8179 driver szöveget és 1 bites bitmapet rajzol. A képkocka 100 bájtos sorbufferrel készül, teljes framebuffer nélkül.
-- **Háttér és frissítés:** az első lap 800×480-as, 1 bites háttérképe Flash-ben van; a változó mezők fix szélességgel, részleges frissítéssel frissíthetők. Az RTC 32,768 kHz-es LSE kvarcról jár; az óra `HH:MM` formában percenként, a dátum napváltáskor frissül. Az első LSI→LSE átállás megőrzi a korábbi RTC-naptárat. A polaritást és a részleges frissítést a projektgazda hardveren ellenőrizte.
+- **Háttér, frissítés és RTC:** az első lap 800×480-as, 1 bites háttérképe Flash-ben van; a változó mezők fix szélességgel, részleges frissítéssel frissíthetők. Az RTC 32,768 kHz-es LSE kvarcról jár; az óra `HH:MM` formában percenként, a dátum napváltáskor frissül. Az első LSI→LSE átállás megőrzi a korábbi RTC-naptárat. A CubeMX által generált induláskori dátum- és időbeállítás ki lett kapcsolva, hogy ne írja felül az RTC értékeit. A polaritást és a részleges frissítést a projektgazda hardveren ellenőrizte.
 - **Mért idők:** a korábbi tesztben első indulás kb. **3,93 s**, részleges frissítés kb. **520 ms**.
-- **Memória:** a háttér 48 000 B; a mostani firmware a képpel együtt 77 148 B Flash-t használ. Egy második teljes háttérrel kb. 5,8 KiB maradna a 128 KiB-ból.
-- **Hátravan:** az RTC-kijelzés hardveres ellenőrzése, szenzoradatok bekötése, többoldalas felület és érintéskezelés.
+- **Memória:** a háttér 48 000 B; a legutóbbi build 78 516 B Flash-t (78 496 B text + 20 B data) és 3 996 B BSS-t használ. Egy második teljes háttérrel kb. 4,4 KiB maradna a 128 KiB-ból.
+- **Hátravan:** az RTC-kijelzés hardveres ellenőrzése, a szenzorok és drivereik integrálása, a GT911 EXTI/érintéskezelés és a többoldalas felület.
 
 ## Fordítás és hibakeresés VS Code-ban
 

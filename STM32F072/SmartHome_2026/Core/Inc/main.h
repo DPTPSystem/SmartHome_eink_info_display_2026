@@ -69,6 +69,32 @@ void Error_Handler(void);
 #define EinkBUSY_GPIO_Port GPIOB
 #define EinkDC_Pin GPIO_PIN_2
 #define EinkDC_GPIO_Port GPIOB
+#define nRF_CE_Pin GPIO_PIN_11
+#define nRF_CE_GPIO_Port GPIOB
+#define ds18b20_1_Pin GPIO_PIN_12
+#define ds18b20_1_GPIO_Port GPIOB
+#define ds18b20_2_Pin GPIO_PIN_13
+#define ds18b20_2_GPIO_Port GPIOB
+#define nRF_IRQ_Pin GPIO_PIN_8
+#define nRF_IRQ_GPIO_Port GPIOA
+#define ds18b20_7_Pin GPIO_PIN_9
+#define ds18b20_7_GPIO_Port GPIOA
+#define ds18b20_8_Pin GPIO_PIN_10
+#define ds18b20_8_GPIO_Port GPIOA
+#define nRF_CSN_Pin GPIO_PIN_11
+#define nRF_CSN_GPIO_Port GPIOA
+#define INT_Pin GPIO_PIN_12
+#define INT_GPIO_Port GPIOA
+#define RST_Pin GPIO_PIN_15
+#define RST_GPIO_Port GPIOA
+#define ds18b20_3_Pin GPIO_PIN_3
+#define ds18b20_3_GPIO_Port GPIOB
+#define ds18b20_4_Pin GPIO_PIN_4
+#define ds18b20_4_GPIO_Port GPIOB
+#define ds18b20_5_Pin GPIO_PIN_5
+#define ds18b20_5_GPIO_Port GPIOB
+#define ds18b20_6_Pin GPIO_PIN_8
+#define ds18b20_6_GPIO_Port GPIOB
 /* USER CODE BEGIN Private defines */
 
 /* USER CODE END Private defines */
