@@ -56,3 +56,21 @@ Ez az oldal a projekt fejlesztéséről folytatott beszélgetés és a kapcsoló
 26. A GT911 INT lába PA12-re került, bemenetként belső felhúzással; a reset PA15-re került kimenetként. Az EXTI/NVIC és a GT911 illesztőprogram/érintéskezelés még nincs implementálva.
 27. Az RTC CubeMX által generált induláskori dátum- és időírása kikapcsolásra került, hogy az induló firmware ne állítsa vissza az RTC-t a generált alapértékekre.
 28. A Debug build sikeres: 78 496 B text, 20 B data, 3 996 B BSS. Fordítási hiba nem volt; figyelmeztetés maradt a nem használt `sTime`/`sDate` változókra és a linker RWX load szegmensére.
+
+## GT911 első érintéspróba — 2026-12-06
+
+29. Elkészült a külön `gt911.h`/`gt911.c` driver. Resetkor az INT vonalat ideiglenesen címet választó szintre állítja, majd felhúzás nélküli bemenetként hagyja; induláskor megkeresi a GT911-et a két lehetséges I2C-címen.
+30. A főprogram 20 ms-onként I2C-n lekérdezi az új érintési keretet, és a két rögzített területet kezeli: 1. gomb (762,401)-(787,426), 2. gomb (762,442)-(787,467). A megérintett gomb lesz az aktív választás.
+31. A teljes első oldalon megjelenik a `LAST`/`ACTIVE` állapotmező; gombváltáskor csak ennek a mezőnek a területe frissül részlegesen. Az EXTI/NVIC megszakítás nem része ennek a polling-alapú első próbának.
+32. A CubeIDE Debug build sikeres: 83 620 B text, 20 B data, 4 020 B BSS. A friss fordítás az RTC-ből megmaradt `sTime`/`sDate` figyelmeztetéseket, a linker pedig az RWX load szegmens figyelmeztetését adta. A fizikai panelen történő koordináta- és gombteszt még hátravan.
+
+## Teljes képernyős érintéspróba — 2026-12-06
+
+33. A pozícióhibák kizárására az ideiglenes tesztmódban minden GT911 érintési pont az 1-es tesztgombot aktiválja. A `LAST`/`ACTIVE` mező lenyomáskor és felengedéskor is részlegesen frissül; a két eredeti gombterület ellenőrzése későbbi lépés.
+34. A hardveres próbánál az érintés csak akkor működött, amikor az STM32 és az adapter közötti INT vezeték le volt választva. A PA12 belső felhúzását ezért reset után kikapcsoltuk, miközben az INT reset alatti címválasztó szintje megmaradt; a módosítás hardveres ellenőrzése még hátravan.
+
+## Kétgombos GT911 teszt — 2026-12-06
+
+35. A teljes képernyős próbát felváltotta a két koordinátaalapú gombterület: (762,401)-(787,426) és (762,442)-(787,467). A `LAST`/`ACTIVE` mező az utolsó és az aktuálisan lenyomott gombot jelzi.
+36. A felhasználó hardveres tesztje megerősítette, hogy mindkét gomb érintésérzékelése megfelelően működik az INT-vonal kezelésének módosítása után.
+37. A végleges Debug build sikeres: 83 708 B text, 20 B data és 4 020 B BSS. A korábbi `sTime`/`sDate` fordítási figyelmeztetések és az RWX linkerfigyelmeztetés továbbra is megjelennek.

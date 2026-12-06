@@ -40,6 +40,7 @@
 #include "bg800x480_1bit.h"
 #include "epd_uc8179.h"
 #include "epd_uc8179_port_stm32f0.h"
+#include "gt911.h"
 
 /* USER CODE END Includes */
 
@@ -89,6 +90,9 @@ static uint8_t displayed_year;
 static uint8_t displayed_month;
 static uint8_t displayed_date;
 static uint8_t displayed_weekday;
+static GT911_Device touch_panel;
+static uint8_t last_pressed_button;
+static uint8_t active_button;
 
 static bool is_valid_rtc_calendar(const RTC_TimeTypeDef *time,
                                   const RTC_DateTypeDef *date)
@@ -281,6 +285,93 @@ static EPD_UC8179_Status update_clock_display(void)
   return status;
 }
 
+static const char *touch_status_text(void)
+{
+  if (last_pressed_button == 0U)
+  {
+    return "LAST: --  ACTIVE: --";
+  }
+  if (active_button == 0U)
+  {
+    return (last_pressed_button == 1U) ?
+        "LAST: 1   ACTIVE: NONE" : "LAST: 2   ACTIVE: NONE";
+  }
+  return (last_pressed_button == 1U) ?
+      "LAST: 1   ACTIVE: 1" : "LAST: 2   ACTIVE: 2";
+}
+
+static EPD_UC8179_Status refresh_touch_status(void)
+{
+  EPD_UC8179_Status status;
+
+  status = EPD_UC8179_BeginFrame(&epd_display, EPD_UC8179_COLOR_WHITE);
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+  status = EPD_UC8179_DrawTextField(&epd_display,
+                                    touch_status_text(),
+                                    410U,
+                                    300U,
+                                    330U,
+                                    EPD_UC8179_TEXT_SIZE_16,
+                                    EPD_UC8179_COLOR_BLACK);
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+  return EPD_UC8179_RefreshPartial(&epd_display);
+}
+
+static uint8_t button_for_touch_point(const GT911_TouchPoint *point)
+{
+  if ((point->x >= 762U) && (point->x <= 787U) &&
+      (point->y >= 401U) && (point->y <= 426U))
+  {
+    return 1U;
+  }
+  if ((point->x >= 762U) && (point->x <= 787U) &&
+      (point->y >= 442U) && (point->y <= 467U))
+  {
+    return 2U;
+  }
+  return 0U;
+}
+
+static EPD_UC8179_Status process_touch_frame(
+    uint8_t point_count,
+    const GT911_TouchPoint points[GT911_MAX_TOUCHES])
+{
+  uint8_t pressed_button = 0U;
+
+  for (uint8_t index = 0U; index < point_count; index++)
+  {
+    pressed_button = button_for_touch_point(&points[index]);
+    if (pressed_button != 0U)
+    {
+      break;
+    }
+  }
+
+  if (pressed_button != 0U)
+  {
+    if (active_button != pressed_button)
+    {
+      last_pressed_button = pressed_button;
+      active_button = pressed_button;
+      return refresh_touch_status();
+    }
+    return EPD_UC8179_OK;
+  }
+
+  if (active_button != 0U)
+  {
+    active_button = 0U;
+    return refresh_touch_status();
+  }
+  return EPD_UC8179_OK;
+}
+
 static EPD_UC8179_Status draw_first_page(void)
 {
   RTC_TimeTypeDef current_time = {0};
@@ -371,6 +462,17 @@ static EPD_UC8179_Status draw_first_page(void)
   {
     return status;
   }
+  status = EPD_UC8179_DrawTextField(&epd_display,
+                                    touch_status_text(),
+                                    410U,
+                                    300U,
+                                    330U,
+                                    EPD_UC8179_TEXT_SIZE_16,
+                                    EPD_UC8179_COLOR_BLACK);
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
   for (uint8_t index = 0U;
        index < (uint8_t)(sizeof(values) / sizeof(values[0]));
        index++)
@@ -397,8 +499,6 @@ static EPD_UC8179_Status draw_first_page(void)
   return status;
 }
 
-/* TODO: Add GT911 touch handling for button 1 (762,401)-(787,426)
- * and button 2 (762,442)-(787,467) when the touch panel is available. */
 /* USER CODE END 0 */
 
 /**
@@ -413,6 +513,11 @@ int main(void)
   RTC_DateTypeDef previous_rtc_date = {0};
   bool restore_rtc_calendar;
   uint32_t last_rtc_poll;
+  uint32_t last_touch_poll;
+  uint32_t last_led_toggle;
+  GT911_TouchPoint touch_points[GT911_MAX_TOUCHES];
+  uint8_t touch_point_count;
+  bool touch_frame_ready;
 
   /* USER CODE END 1 */
 
@@ -439,6 +544,15 @@ int main(void)
   MX_RTC_Init();
   MX_I2C1_Init();
   MX_SPI2_Init();
+  if (GT911_Init(&touch_panel,
+                 &hi2c1,
+                 RST_GPIO_Port,
+                 RST_Pin,
+                 INT_GPIO_Port,
+                 INT_Pin) != GT911_OK)
+  {
+    Error_Handler();
+  }
   /* USER CODE BEGIN 2 */
   if (restore_rtc_calendar)
   {
@@ -463,6 +577,8 @@ int main(void)
     Error_Handler();
   }
   last_rtc_poll = HAL_GetTick();
+  last_touch_poll = last_rtc_poll;
+  last_led_toggle = last_rtc_poll;
 
   /* USER CODE END 2 */
 
@@ -470,16 +586,39 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
-    if ((HAL_GetTick() - last_rtc_poll) >= 1000U)
+    uint32_t now = HAL_GetTick();
+
+    if ((now - last_touch_poll) >= 20U)
     {
-      last_rtc_poll = HAL_GetTick();
+      last_touch_poll = now;
+      if (GT911_ReadFrame(&touch_panel,
+                          &touch_frame_ready,
+                          &touch_point_count,
+                          touch_points) != GT911_OK)
+      {
+        Error_Handler();
+      }
+      if (touch_frame_ready &&
+          (process_touch_frame(touch_point_count,
+                               touch_points) != EPD_UC8179_OK))
+      {
+        Error_Handler();
+      }
+    }
+    if ((now - last_rtc_poll) >= 1000U)
+    {
+      last_rtc_poll = now;
       if (update_clock_display() != EPD_UC8179_OK)
       {
         Error_Handler();
       }
     }
-    HAL_Delay(200U);
+    if ((now - last_led_toggle) >= 200U)
+    {
+      last_led_toggle = now;
+      HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+    }
+    HAL_Delay(10U);
 
     /* USER CODE END WHILE */
 
