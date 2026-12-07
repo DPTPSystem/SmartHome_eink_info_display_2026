@@ -96,6 +96,9 @@ EPD_UC8179_Status EPD_UC8179_Init(EPD_UC8179 *display, const EPD_UC8179_Port *po
 EPD_UC8179_Status EPD_UC8179_SetPageBackground(EPD_UC8179 *display,
                                                const uint8_t *pixels,
                                                uint32_t pixel_data_size);
+/* Selects a solid page background for the next frame without refreshing it. */
+EPD_UC8179_Status EPD_UC8179_SetSolidPageBackground(EPD_UC8179 *display,
+                                                    EPD_UC8179_Color color);
 /*
  * Loads and fully refreshes an 800x480 page background (MSB first; 1 = black).
  * The bitmap must remain valid while the page is active.

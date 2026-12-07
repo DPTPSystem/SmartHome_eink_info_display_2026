@@ -74,3 +74,11 @@ Ez az oldal a projekt fejlesztéséről folytatott beszélgetés és a kapcsoló
 35. A teljes képernyős próbát felváltotta a két koordinátaalapú gombterület: (762,401)-(787,426) és (762,442)-(787,467). A `LAST`/`ACTIVE` mező az utolsó és az aktuálisan lenyomott gombot jelzi.
 36. A felhasználó hardveres tesztje megerősítette, hogy mindkét gomb érintésérzékelése megfelelően működik az INT-vonal kezelésének módosítása után.
 37. A végleges Debug build sikeres: 83 708 B text, 20 B data és 4 020 B BSS. A korábbi `sTime`/`sDate` fordítási figyelmeztetések és az RWX linkerfigyelmeztetés továbbra is megjelennek.
+
+## Óra- és dátumbeállító lap — 2026-12-07
+
+38. Elkészült a második lap a háttérgrafika megkettőzése nélkül: az EPD-driver új beállító függvénye egyszínű lap-hátteret használ, a meglévő 48 000 B-os bitmap változatlanul csak egyszer szerepel a Flash-ben.
+39. Az első lap felső jobb oldali érintőgombja nyitja meg a beállítást; a második lap alsó jobb oldali gombja menti a módosított értékeket az RTC-be, majd visszatér az első lapra.
+40. A második lapon nagy `HH:MM` és numerikus `YYYY-MM-DD` jelenik meg. A mezők fölötti/alatti érintés növeli/csökkenti az órát, percet, évet, hónapot vagy napot; a dátum részei külön állíthatók. A naptárváltás, a szökőévek és a hét napja is kezelve van.
+41. Az értékek a beállító lapon RAM-ban maradnak; csak visszalépéskor íródnak az RTC-be. A nem módosított mezők tovább követik a járó RTC-t.
+42. A Debug build sikeres: 86 936 B text, 20 B data és 4 052 B BSS. Megmaradtak a korábbi `sTime`/`sDate` és RWX linkerfigyelmeztetések. A beállító oldal fizikai érintési és RTC-mentési próbája még hátravan.

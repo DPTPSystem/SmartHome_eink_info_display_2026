@@ -206,6 +206,29 @@ EPD_UC8179_Status EPD_UC8179_SetPageBackground(EPD_UC8179 *display,
   return EPD_UC8179_OK;
 }
 
+EPD_UC8179_Status EPD_UC8179_SetSolidPageBackground(EPD_UC8179 *display,
+                                                    EPD_UC8179_Color color)
+{
+  if ((display == NULL) ||
+      ((color != EPD_UC8179_COLOR_BLACK) && (color != EPD_UC8179_COLOR_WHITE)))
+  {
+    return EPD_UC8179_INVALID_ARGUMENT;
+  }
+  if (!display->initialized)
+  {
+    return EPD_UC8179_NOT_INITIALIZED;
+  }
+  if (display->frame_open)
+  {
+    return EPD_UC8179_INVALID_STATE;
+  }
+
+  display->page_background = NULL;
+  display->page_background_color = color;
+  display->page_background_loaded = true;
+  return EPD_UC8179_OK;
+}
+
 static EPD_UC8179_Status configure_panel_mode(EPD_UC8179 *display, bool partial)
 {
   static const uint8_t panel_setting[] = {0x1FU};
