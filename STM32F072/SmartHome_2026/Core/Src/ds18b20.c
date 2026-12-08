@@ -40,6 +40,55 @@ float DS18B20(GPIO_TypeDef *ds18b20_GPIOx, uint16_t ds18b20_Pin_x)
 	return ((uint8_t)((float)TEMP/16) == 255 ? 0 : (float)TEMP/16);
 }
 
+bool DS18B20_StartConversion(GPIO_TypeDef *port, uint16_t pin)
+{
+	if (DS18B20_Start(port, pin) != 1U)
+	{
+		return false;
+	}
+	DS18B20_Write(port, pin, 0xCC);
+	DS18B20_Write(port, pin, 0x44);
+	return true;
+}
+
+bool DS18B20_ReadTemperature(GPIO_TypeDef *port, uint16_t pin, float *temperature)
+{
+	uint8_t scratchpad[9];
+	uint8_t crc = 0U;
+	if (DS18B20_Start(port, pin) != 1U)
+	{
+		return false;
+	}
+	DS18B20_Write(port, pin, 0xCC);
+	DS18B20_Write(port, pin, 0xBE);
+	for (uint8_t i = 0U; i < 9U; i++)
+	{
+		scratchpad[i] = DS18B20_Read(port, pin);
+	}
+	for (uint8_t i = 0U; i < 8U; i++)
+	{
+		uint8_t value = scratchpad[i];
+		for (uint8_t bit = 0U; bit < 8U; bit++)
+		{
+			uint8_t mix = (uint8_t)((crc ^ value) & 1U);
+			crc >>= 1U;
+			if (mix != 0U)
+			{
+				crc ^= 0x8CU;
+			}
+			value >>= 1U;
+		}
+	}
+	int16_t raw = (int16_t)((uint16_t)scratchpad[0] |
+	                        ((uint16_t)scratchpad[1] << 8U));
+	if ((crc != scratchpad[8]) || (raw < -880) || (raw > 2000))
+	{
+		return false;
+	}
+	*temperature = (float)raw / 16.0f;
+	return true;
+}
+
 void Set_Pin_Output (GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin)
 {
 	GPIO_InitTypeDef GPIO_InitStruct = {0};

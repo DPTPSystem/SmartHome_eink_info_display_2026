@@ -304,32 +304,43 @@ uint8_t NRF24_Transmit (uint8_t *data)
 
 	//fill byte payload
 	cmdtosend = W_TX_PAYLOAD;
-	HAL_SPI_Transmit(NRF24_SPI, &cmdtosend, 1, 1000);
+	if (HAL_SPI_Transmit(NRF24_SPI, &cmdtosend, 1, 1000) != HAL_OK)
+	{
+		CS_UnSelect();
+		CE_Disable();
+		return 0;
+	}
 
 	HAL_Delay(1);
 
 	// send the payload
-	HAL_SPI_Transmit(NRF24_SPI, data, RF_PAYLOAD, 1000);
+	if (HAL_SPI_Transmit(NRF24_SPI, data, RF_PAYLOAD, 1000) != HAL_OK)
+	{
+		CS_UnSelect();
+		CE_Disable();
+		return 0;
+	}
 
 	// Unselect the device
 	CS_UnSelect();
 
-	HAL_Delay(1);
-
-	uint8_t fifostatus = nrf24_ReadReg(FIFO_STATUS);
-
-	// check the fourth bit of FIFO_STATUS to know if the TX fifo is empty
-	if ((fifostatus&(1<<4)) && (!(fifostatus&(1<<3))))
+	uint32_t start = HAL_GetTick();
+	do
 	{
-		cmdtosend = FLUSH_TX;
-		nrfsendCmd(cmdtosend);
-
-		// reset FIFO_STATUS
-		nrf24_reset (FIFO_STATUS);
+		uint8_t status = nrf24_ReadReg(STATUS);
+		if ((status & (1U << 5U)) != 0U)
+		{
+			CE_Disable();
+			return 1;
+		}
+		if ((status & (1U << 4U)) != 0U)
+		{
+			break;
+		}
 		HAL_Delay(1);
-		return 1;
-	}
+	} while ((HAL_GetTick() - start) < 100U);
 
+	CE_Disable();
 	return 0;
 }
 
@@ -392,7 +403,7 @@ uint8_t isDataAvailable (int pipenum)
 }
 
 
-void NRF24_Receive (uint8_t *data)
+bool NRF24_Receive (uint8_t *data)
 {
 	uint8_t cmdtosend = 0;
 
@@ -401,10 +412,18 @@ void NRF24_Receive (uint8_t *data)
 
 	// payload command
 	cmdtosend = R_RX_PAYLOAD;
-	HAL_SPI_Transmit(NRF24_SPI, &cmdtosend, 1, 100);
+	if (HAL_SPI_Transmit(NRF24_SPI, &cmdtosend, 1, 100) != HAL_OK)
+	{
+		CS_UnSelect();
+		return false;
+	}
 
 	// Receive the payload
-	HAL_SPI_Receive(NRF24_SPI, data, RF_PAYLOAD, 1000);
+	if (HAL_SPI_Receive(NRF24_SPI, data, RF_PAYLOAD, 1000) != HAL_OK)
+	{
+		CS_UnSelect();
+		return false;
+	}
 
 	// Unselect the device
 	CS_UnSelect();
@@ -423,6 +442,7 @@ void NRF24_Receive (uint8_t *data)
 	CE_Enable();
 
 	HAL_Delay(1);
+	return true;
 }
 
 

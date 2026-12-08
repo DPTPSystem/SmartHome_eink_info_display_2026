@@ -40,8 +40,11 @@
 #include "epd_uc8179.h"
 #include "epd_uc8179_port_stm32f0.h"
 #include "gt911.h"
+#include "am2320.h"
+#include "ds18b20.h"
 #include "nRF24L01.h"
 #include "app_ui.h"
+#include "flash.h"
 
 /* USER CODE END Includes */
 
@@ -52,6 +55,9 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+#ifndef DS18B20_ENABLED_MASK
+#define DS18B20_ENABLED_MASK 0x00U
+#endif
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -70,6 +76,46 @@ SPI_HandleTypeDef hspi2;
 /* USER CODE BEGIN PV */
 static EPD_UC8179 epd_display;
 static GT911_Device touch_panel;
+
+// nRF24L01 valtozok
+uint8_t RxData[RF_PAYLOAD];
+uint8_t TxData[RF_PAYLOAD];
+
+// Nap(datum), kulso legmagasabb ho, kulso legalacsonyabb ho, kulso lemgasabb para, kulso legalacsonyabb para
+// belso legmagasabb ho, belso legalacsonyabb ho, belso lemgasabb para, belso legalacsonyabb para
+uint8_t LastWeekData[7][9] = {0};
+/*{	// 63byte
+		{27, 8, 5, 56, 62},
+		{21, 7, 2, 45, 80},
+		{22, 9, 5, 50, 75},
+		{23, 25, 10, 65, 65},
+		{24, 26, 16, 45, 56},
+		{25, 18, 11, 58, 59},
+		{26, 21, 11, 30, 68}
+};*/	// 7 nap, legalacsonyabb es legmagasabb homerseklete
+uint8_t NewnRFData = 0;	// Ha erkezik uj kulso adat
+uint8_t LowTemp = 50, HighTemp = 0;		// Kulso
+uint8_t LowHum = 99, HighHum = 0;		  // Kulso
+uint8_t BLowTemp = 50, BHighTemp = 0;	// Belso
+uint8_t BLowHum = 99, BHighHum = 0;		// Belso
+
+// Complete data storage, max 2048 byte, (127. page)
+
+uint8_t SaveFlag = 1;
+uint8_t StatRefressh = 1;
+
+uint8_t	Para_eg = 0;
+uint8_t	Para_tort = 0;
+uint8_t	Fok_eg = 0;
+uint8_t	Fok_tort = 0;
+
+uint16_t AM2322CRC = 0;
+uint16_t seged = 0;
+uint8_t volt = 0;
+uint16_t volt_tized = 0;
+uint16_t z = 0;
+uint16_t DataCRCChecked = 0;
+uint8_t Negativ	= 0;
 
 /* USER CODE END PV */
 
@@ -116,6 +162,79 @@ static bool capture_existing_rtc(RTC_TimeTypeDef *time, RTC_DateTypeDef *date)
   return is_valid_rtc_calendar(time, date);
 }
 
+static bool decode_outdoor_packet(const uint8_t *data, float *temperature,
+                                  float *humidity, float *voltage)
+{
+  uint16_t raw_humidity = (uint16_t)(((uint16_t)data[0] << 8U) | data[1]);
+  uint16_t raw_temperature = (uint16_t)(((uint16_t)data[2] << 8U) | data[3]);
+  uint16_t hundredths = (uint16_t)(((uint16_t)data[7] << 8U) | data[8]);
+  int16_t temperature_tenths = (int16_t)(raw_temperature & 0x7FFFU);
+  if ((raw_temperature & 0x8000U) != 0U)
+  {
+    temperature_tenths = (int16_t)-temperature_tenths;
+  }
+  if ((raw_humidity > 1000U) || (temperature_tenths < -400) ||
+      (temperature_tenths > 800) || (data[6] > 9U) || (hundredths > 99U))
+  {
+    return false;
+  }
+  *temperature = (float)temperature_tenths / 10.0f;
+  *humidity = (float)raw_humidity / 10.0f;
+  *voltage = (float)data[6] + (float)hundredths / 100.0f;
+  return true;
+}
+
+#if DS18B20_ENABLED_MASK != 0
+static void update_floor_sensors(void)
+{
+  static const struct
+  {
+    GPIO_TypeDef *port;
+    uint16_t pin;
+  } sensors[] =
+  {
+    {ds18b20_1_GPIO_Port, ds18b20_1_Pin},
+    {ds18b20_2_GPIO_Port, ds18b20_2_Pin},
+    {ds18b20_3_GPIO_Port, ds18b20_3_Pin},
+    {ds18b20_4_GPIO_Port, ds18b20_4_Pin},
+    {ds18b20_5_GPIO_Port, ds18b20_5_Pin},
+    {ds18b20_6_GPIO_Port, ds18b20_6_Pin},
+    {ds18b20_7_GPIO_Port, ds18b20_7_Pin},
+    {ds18b20_8_GPIO_Port, ds18b20_8_Pin}
+  };
+  uint8_t started = 0U;
+
+  for (uint8_t index = 0U; index < 8U; index++)
+  {
+    uint8_t bit = (uint8_t)(1U << index);
+    if (((DS18B20_ENABLED_MASK & bit) != 0U) &&
+        DS18B20_StartConversion(sensors[index].port, sensors[index].pin))
+    {
+      started |= bit;
+    }
+  }
+  if (started != 0U)
+  {
+    HAL_Delay(800U);
+  }
+  for (uint8_t index = 0U; index < 8U; index++)
+  {
+    uint8_t bit = (uint8_t)(1U << index);
+    if ((DS18B20_ENABLED_MASK & bit) != 0U)
+    {
+      float temperature = 0.0f;
+      bool valid = ((started & bit) != 0U) &&
+                   DS18B20_ReadTemperature(sensors[index].port,
+                                          sensors[index].pin, &temperature);
+      if (AppUI_SetFloor(index, valid, temperature) != EPD_UC8179_OK)
+      {
+        Error_Handler();
+      }
+    }
+  }
+}
+#endif
+
 /* USER CODE END 0 */
 
 /**
@@ -128,6 +247,8 @@ int main(void)
   EPD_UC8179_Port epd_port;
   RTC_TimeTypeDef previous_rtc_time = {0};
   RTC_DateTypeDef previous_rtc_date = {0};
+  RTC_TimeTypeDef measurement_time = {0};
+  RTC_DateTypeDef measurement_date = {0};
   bool restore_rtc_calendar;
   uint32_t last_rtc_poll;
   uint32_t last_touch_poll;
@@ -135,6 +256,13 @@ int main(void)
   GT911_TouchPoint touch_points[GT911_MAX_TOUCHES];
   uint8_t touch_point_count;
   bool touch_frame_ready;
+
+  float Temperature = 0.0, Humidity = 0.0;
+	Am2320_HandleTypeDef Am2320_;
+
+  // Statisztika adatok
+	uint8_t SEgesz = 0;
+	uint8_t STort = 0;
 
   /* USER CODE END 1 */
 
@@ -161,6 +289,8 @@ int main(void)
   MX_RTC_Init();
   MX_I2C1_Init();
   MX_SPI2_Init();
+
+  /* USER CODE BEGIN 2 */
   if (GT911_Init(&touch_panel,
                  &hi2c1,
                  RST_GPIO_Port,
@@ -171,13 +301,23 @@ int main(void)
     Error_Handler();
   }
 
-  // if (!NRF24_Init())
-  // {
-  //   Error_Handler();
-  // }
-  NRF24_Init();
+  Am2320_ = am2320_Init(&hi2c1, 0x5C << 1);
 
-  /* USER CODE BEGIN 2 */
+  /**
+   * Sajnos az STM32F072 memoriajabol kifutottam, ezert az adatok menteset redukalom 1 hetre vagy is 7 napra, osszesen 63 byte-ra.
+   * Lehet egy optimalizalassal meg bele ferne az a 2kbyte-adat, de egyelore nem fogglakozom vele tovabb.
+   */
+  // Lekerdezzek, hol tartunk.
+  if(FlashRead(FlashAddr) != 0xFFFF)
+  {
+    FlashReadDatas(LastWeekData);
+  }
+
+  if (!NRF24_Init())
+  {
+    Error_Handler();
+  }
+
   if (restore_rtc_calendar)
   {
     if (HAL_RTC_SetTime(&hrtc, &previous_rtc_time, RTC_FORMAT_BIN) != HAL_OK)
@@ -196,6 +336,62 @@ int main(void)
     Error_Handler();
   }
 
+  // Elso lekerdezese a belso homersekletnek es paratartalomnak
+  // A nem elerheto vagy hibas szenzor helyen -- jelenik meg.
+  bool indoor_valid =
+      am2320_GetTemperatureAndHumidity(&Am2320_, &Temperature, &Humidity) == 0U;
+  AppUI_SetIndoor(indoor_valid, Temperature, Humidity);
+  if (indoor_valid && (Temperature >= 0.0f))
+  {
+    BLowTemp = BHighTemp = (uint8_t)Temperature;	// Belso
+    BLowHum = BHighHum = (uint8_t)Humidity;
+  }
+#if DS18B20_ENABLED_MASK != 0
+  update_floor_sensors();
+#endif
+
+  // 220, 204-es poziciora kerul az akkumulator ertek megjelenitese
+
+  // Padlo szenzorok lekerdezese, a 444-es y pozicioba kerulnek
+  // 8 darab padlo szenzor lekerdezese
+  /*
+  1, Padlo alatti szenzor a 37-es x pozicion
+  2, Konyha a 120-es x pozicion
+  3, Ebedlo a 203-es x pozicion
+  4, Nappali a 286-es x pozicion
+  5, Kanape a 369-es x pozicion
+  6, Eloszoba a 452-es x pozicion
+  7, Szoba a 535-es x pozicion
+  8, Furdoszoba a 618-es x pozicion
+  9, Gepeszkamra a 702-es x pozicion (ez utobbi adat nRF-en erkezik)
+  */
+  // Temperature = DS18B20(ds18b20_1_GPIO_Port, ds18b20_1_Pin);
+  // Temperature = DS18B20(ds18b20_2_GPIO_Port, ds18b20_2_Pin);
+  // Temperature = DS18B20(ds18b20_3_GPIO_Port, ds18b20_3_Pin);
+  // Temperature = DS18B20(ds18b20_4_GPIO_Port, ds18b20_4_Pin);
+  // Temperature = DS18B20(ds18b20_5_GPIO_Port, ds18b20_5_Pin);
+  // Temperature = DS18B20(ds18b20_6_GPIO_Port, ds18b20_6_Pin);
+  // Temperature = DS18B20(ds18b20_7_GPIO_Port, ds18b20_7_Pin);
+  // Temperature = DS18B20(ds18b20_8_GPIO_Port, ds18b20_8_Pin);
+
+  /**
+	 * Statisztika kialakitasa
+	 * Keret kezdo pozicioja 399, 6 (x, y)
+   * Keret vége poziciója 793, 6 (x, y)
+   * Keret also kezdo poziciója 399, 233 (x, y)
+   * Keret also vege poziciója 793, 233 (x, y)
+   * Teljes keret poziciója 399, 6 - 793, 233 (x, y)
+   * Keret szelessege 793 - 399 = 394 (x irany)
+   * Keret magassaga 233 - 6 = 227 (y irany)
+   * Keret terulete 394 * 227 = 89438 (x * y)
+   * Kerettol valo kotelezo tavolsag 2-3 pixel (x es y iranyban)
+	 */
+
+  if ((HAL_RTC_GetTime(&hrtc, &measurement_time, RTC_FORMAT_BIN) != HAL_OK) ||
+      (HAL_RTC_GetDate(&hrtc, &measurement_date, RTC_FORMAT_BIN) != HAL_OK))
+  {
+    Error_Handler();
+  }
   if (AppUI_Init(&epd_display, &hrtc) != EPD_UC8179_OK)
   {
     Error_Handler();
@@ -208,7 +404,7 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  uint8_t temp = 0;
+
   while (1)
   {
     uint32_t now = HAL_GetTick();
@@ -222,8 +418,34 @@ int main(void)
 	  // Jott kulso allomastol adat (nRF24L01+)
 	  if(!HAL_GPIO_ReadPin(nRF_IRQ_GPIO_Port, nRF_IRQ_Pin))
 	  {
-      // itt olvassuk ki az nRF24L01+ modultol erkezo adatot
-      temp = nrf24_ReadReg(CONFIG);
+      // itt olvassuk ki az nRF24L01+ modultol erkezo adatokat
+      HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+      if (!NRF24_Receive(RxData))
+      {
+        Error_Handler();
+      }
+      HAL_Delay(100);
+      RadioReset();
+      if (!NRF24_Init())
+      {
+        Error_Handler();
+      }
+      HAL_Delay(100);
+      TxData[0] = 1;
+      if (!NRF24_Transmit(TxData))
+      {
+        Error_Handler();
+      }
+      HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+      HAL_Delay(100);
+      RadioReset();
+      if (!NRF24_Init())
+      {
+        Error_Handler();
+      }
+      NewnRFData=1;
+      SaveFlag=1;		// Ujfelkor torteno mentes engedelyezese
+
     }
 
     if ((now - last_touch_poll) >= 20U)
@@ -245,7 +467,40 @@ int main(void)
     }
     if ((now - last_rtc_poll) >= 1000U)
     {
+      RTC_TimeTypeDef current_time = {0};
+      RTC_DateTypeDef current_date = {0};
       last_rtc_poll = now;
+      if ((HAL_RTC_GetTime(&hrtc, &current_time, RTC_FORMAT_BIN) != HAL_OK) ||
+          (HAL_RTC_GetDate(&hrtc, &current_date, RTC_FORMAT_BIN) != HAL_OK))
+      {
+        Error_Handler();
+      }
+      if ((current_time.Hours != measurement_time.Hours) ||
+          (current_time.Minutes != measurement_time.Minutes) ||
+          (current_date.Year != measurement_date.Year) ||
+          (current_date.Month != measurement_date.Month) ||
+          (current_date.Date != measurement_date.Date))
+      {
+        measurement_time = current_time;
+        measurement_date = current_date;
+        indoor_valid =
+            am2320_GetTemperatureAndHumidity(&Am2320_, &Temperature, &Humidity) == 0U;
+        AppUI_SetIndoor(indoor_valid, Temperature, Humidity);
+#if DS18B20_ENABLED_MASK != 0
+        update_floor_sensors();
+#endif
+        if (NewnRFData != 0U)
+        {
+          float outdoor_temperature = 0.0f;
+          float outdoor_humidity = 0.0f;
+          float outdoor_voltage = 0.0f;
+          bool outdoor_valid = decode_outdoor_packet(RxData, &outdoor_temperature,
+                                                     &outdoor_humidity, &outdoor_voltage);
+          AppUI_SetOutdoor(outdoor_valid, outdoor_temperature, outdoor_humidity,
+                           outdoor_voltage);
+          NewnRFData = 0U;
+        }
+      }
       if (AppUI_Update() != EPD_UC8179_OK)
       {
         Error_Handler();

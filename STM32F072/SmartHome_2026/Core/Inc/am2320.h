@@ -46,6 +46,6 @@ typedef struct {
 
 Am2320_HandleTypeDef am2320_Init(I2C_HandleTypeDef* i2c_handle,uint8_t device_address);
 uint8_t am2320_ReadValue(Am2320_HandleTypeDef *am2320);
-void am2320_GetTemperatureAndHumidity(Am2320_HandleTypeDef *am2320, float *temperature, float *humidity);
+uint8_t am2320_GetTemperatureAndHumidity(Am2320_HandleTypeDef *am2320, float *temperature, float *humidity);
 
 #endif /* INC_AM2320_H_ */

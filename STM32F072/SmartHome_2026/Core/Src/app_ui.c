@@ -13,6 +13,26 @@ static uint8_t displayed_month;
 static uint8_t displayed_date;
 static uint8_t displayed_weekday;
 
+static struct
+{
+  bool indoor_valid;
+  bool outdoor_valid;
+  float indoor_temperature;
+  float indoor_humidity;
+  float outdoor_temperature;
+  float outdoor_humidity;
+  float outdoor_voltage;
+} measurements;
+static bool measurements_dirty;
+static struct
+{
+  bool valid;
+  float temperature;
+} floor_measurements[8];
+static bool floor_dirty;
+static const uint16_t floor_x[] =
+    {37U, 120U, 203U, 286U, 369U, 452U, 535U, 618U, 702U};
+
 typedef enum
 {
   APP_PAGE_HOME = 0,
@@ -142,10 +162,80 @@ static void format_numeric_date_text(char *text, const RTC_DateTypeDef *date)
   text[10] = '\0';
 }
 
+static EPD_UC8179_Status draw_measurement_fields(void)
+{
+  const struct
+  {
+    uint16_t x;
+    uint16_t y;
+    bool valid;
+    float value;
+    uint8_t decimals;
+  } fields[] =
+  {
+    {120U, 160U, measurements.indoor_valid, measurements.indoor_temperature, 1U},
+    {120U, 196U, measurements.indoor_valid, measurements.indoor_humidity, 1U},
+    {310U, 160U, measurements.outdoor_valid, measurements.outdoor_temperature, 1U},
+    {310U, 196U, measurements.outdoor_valid, measurements.outdoor_humidity, 1U},
+    {220U, 204U, measurements.outdoor_valid, measurements.outdoor_voltage, 2U}
+  };
+
+  for (uint8_t index = 0U; index < (uint8_t)(sizeof(fields) / sizeof(fields[0])); index++)
+  {
+    EPD_UC8179_Status status;
+    if (fields[index].valid)
+    {
+      status = EPD_UC8179_DrawFloatField(epd_display, fields[index].value,
+                                        fields[index].decimals, fields[index].x,
+                                        fields[index].y, 60U,
+                                        EPD_UC8179_TEXT_SIZE_16,
+                                        EPD_UC8179_COLOR_BLACK);
+    }
+    else
+    {
+      status = EPD_UC8179_DrawTextField(epd_display, "--", fields[index].x,
+                                       fields[index].y, 60U,
+                                       EPD_UC8179_TEXT_SIZE_16,
+                                       EPD_UC8179_COLOR_BLACK);
+    }
+    if (status != EPD_UC8179_OK)
+    {
+      return status;
+    }
+  }
+  return EPD_UC8179_OK;
+}
+
+static EPD_UC8179_Status draw_floor_fields(bool include_remote)
+{
+  uint8_t count = include_remote ? 9U : 8U;
+  for (uint8_t index = 0U; index < count; index++)
+  {
+    EPD_UC8179_Status status;
+    if ((index < 8U) && floor_measurements[index].valid)
+    {
+      status = EPD_UC8179_DrawFloatField(epd_display,
+                                        floor_measurements[index].temperature,
+                                        1U, floor_x[index], 444U, 60U,
+                                        EPD_UC8179_TEXT_SIZE_16,
+                                        EPD_UC8179_COLOR_BLACK);
+    }
+    else
+    {
+      status = EPD_UC8179_DrawTextField(epd_display, "--", floor_x[index],
+                                       444U, 60U, EPD_UC8179_TEXT_SIZE_16,
+                                       EPD_UC8179_COLOR_BLACK);
+    }
+    if (status != EPD_UC8179_OK)
+    {
+      return status;
+    }
+  }
+  return EPD_UC8179_OK;
+}
+
 static EPD_UC8179_Status refresh_clock_fields(const RTC_TimeTypeDef *time,
-                                             const RTC_DateTypeDef *date,
-                                             bool refresh_time,
-                                             bool refresh_date)
+                                             const RTC_DateTypeDef *date)
 {
   char time_text[6];
   char date_text[32];
@@ -157,39 +247,38 @@ static EPD_UC8179_Status refresh_clock_fields(const RTC_TimeTypeDef *time,
     return status;
   }
 
-  if (refresh_time)
-  {
-    format_time_text(time_text, time);
-    status = EPD_UC8179_DrawTextField(epd_display,
+  format_time_text(time_text, time);
+  status = EPD_UC8179_DrawTextField(epd_display,
                                       time_text,
                                       50U,
                                       15U,
                                       144U,
                                       EPD_UC8179_TEXT_SIZE_32,
                                       EPD_UC8179_COLOR_BLACK);
-    if (status != EPD_UC8179_OK)
-    {
-      return status;
-    }
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
   }
 
-  if (refresh_date)
+  if (!format_date_text(date_text, date))
   {
-    if (!format_date_text(date_text, date))
-    {
-      return EPD_UC8179_INVALID_TEXT;
-    }
-    status = EPD_UC8179_DrawTextField(epd_display,
+    return EPD_UC8179_INVALID_TEXT;
+  }
+  status = EPD_UC8179_DrawTextField(epd_display,
                                       date_text,
                                       50U,
                                       80U,
                                       338U,
                                       EPD_UC8179_TEXT_SIZE_16,
                                       EPD_UC8179_COLOR_BLACK);
-    if (status != EPD_UC8179_OK)
-    {
-      return status;
-    }
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+  status = draw_measurement_fields();
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
   }
 
   return EPD_UC8179_RefreshPartial(epd_display);
@@ -211,20 +300,36 @@ static EPD_UC8179_Status update_clock_display(void)
                  (current_date.Date != displayed_date) ||
                  (current_date.WeekDay != displayed_weekday);
 
-  if (!refresh_time && !refresh_date)
+  if (refresh_time || refresh_date || measurements_dirty)
   {
-    return EPD_UC8179_OK;
-  }
-
-  status = refresh_clock_fields(&current_time,
-                                &current_date,
-                                refresh_time,
-                                refresh_date);
-  if (status == EPD_UC8179_OK)
-  {
+    status = refresh_clock_fields(&current_time, &current_date);
+    if (status != EPD_UC8179_OK)
+    {
+      return status;
+    }
     remember_displayed_rtc(&current_time, &current_date);
+    measurements_dirty = false;
   }
-  return status;
+  if (floor_dirty)
+  {
+    status = EPD_UC8179_BeginFrame(epd_display, EPD_UC8179_COLOR_WHITE);
+    if (status != EPD_UC8179_OK)
+    {
+      return status;
+    }
+    status = draw_floor_fields(false);
+    if (status != EPD_UC8179_OK)
+    {
+      return status;
+    }
+    status = EPD_UC8179_RefreshPartial(epd_display);
+    if (status != EPD_UC8179_OK)
+    {
+      return status;
+    }
+    floor_dirty = false;
+  }
+  return EPD_UC8179_OK;
 }
 
 static bool dates_equal(const RTC_DateTypeDef *left,
@@ -426,7 +531,7 @@ static EPD_UC8179_Status draw_first_page(void)
   RTC_DateTypeDef current_date = {0};
   char time_text[6];
   char date_text[32];
-  /* Demo readings; replace these with RTC and sensor data when available. */
+  /* The remaining heat-pump values are still demonstration readings. */
   static const struct
   {
     uint16_t x;
@@ -436,24 +541,11 @@ static EPD_UC8179_Status draw_first_page(void)
     float value;
   } values[] =
   {
-    {120U, 160U, 60U, EPD_UC8179_TEXT_SIZE_16, 21.5f},
-    {120U, 196U, 60U, EPD_UC8179_TEXT_SIZE_16, 48.0f},
-    {310U, 160U, 60U, EPD_UC8179_TEXT_SIZE_16, -2.3f},
-    {310U, 196U, 60U, EPD_UC8179_TEXT_SIZE_16, 73.1f},
     {202U, 250U, 60U, EPD_UC8179_TEXT_SIZE_16, 28.5f},
     {202U, 368U, 60U, EPD_UC8179_TEXT_SIZE_16, 33.2f},
     {270U, 250U, 60U, EPD_UC8179_TEXT_SIZE_16, 24.7f},
     {270U, 368U, 60U, EPD_UC8179_TEXT_SIZE_16, 26.2f},
-    {248U, 310U, 30U, EPD_UC8179_TEXT_SIZE_8, 1.5},
-    { 37U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 27.1f},
-    {120U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 21.8f},
-    {203U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 22.0f},
-    {286U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 21.7f},
-    {369U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 21.5f},
-    {452U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 20.4f},
-    {535U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 19.8f},
-    {618U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 22.3f},
-    {702U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 18.0f}
+    {248U, 310U, 30U, EPD_UC8179_TEXT_SIZE_8, 1.5}
   };
   EPD_UC8179_Status status;
 
@@ -510,6 +602,16 @@ static EPD_UC8179_Status draw_first_page(void)
   {
     return status;
   }
+  status = draw_measurement_fields();
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+  status = draw_floor_fields(true);
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
   for (uint8_t index = 0U;
        index < (uint8_t)(sizeof(values) / sizeof(values[0]));
        index++)
@@ -532,6 +634,8 @@ static EPD_UC8179_Status draw_first_page(void)
   if (status == EPD_UC8179_OK)
   {
     remember_displayed_rtc(&current_time, &current_date);
+    measurements_dirty = false;
+    floor_dirty = false;
   }
   return status;
 }
@@ -918,6 +1022,35 @@ EPD_UC8179_Status AppUI_Init(EPD_UC8179 *display, RTC_HandleTypeDef *rtc)
   touch_contact_active = false;
   settings_dirty_fields = 0U;
   return draw_first_page();
+}
+
+void AppUI_SetIndoor(bool valid, float temperature, float humidity)
+{
+  measurements.indoor_valid = valid;
+  measurements.indoor_temperature = temperature;
+  measurements.indoor_humidity = humidity;
+  measurements_dirty = true;
+}
+
+void AppUI_SetOutdoor(bool valid, float temperature, float humidity, float voltage)
+{
+  measurements.outdoor_valid = valid;
+  measurements.outdoor_temperature = temperature;
+  measurements.outdoor_humidity = humidity;
+  measurements.outdoor_voltage = voltage;
+  measurements_dirty = true;
+}
+
+EPD_UC8179_Status AppUI_SetFloor(uint8_t index, bool valid, float temperature)
+{
+  if (index >= 8U)
+  {
+    return EPD_UC8179_INVALID_ARGUMENT;
+  }
+  floor_measurements[index].valid = valid;
+  floor_measurements[index].temperature = temperature;
+  floor_dirty = true;
+  return EPD_UC8179_OK;
 }
 
 EPD_UC8179_Status AppUI_ProcessTouchFrame(

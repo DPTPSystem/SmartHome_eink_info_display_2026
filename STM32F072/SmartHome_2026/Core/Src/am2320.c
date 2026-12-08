@@ -30,7 +30,7 @@
 #include "am2320.h"
 
 Am2320_HandleTypeDef am2320_Init(I2C_HandleTypeDef* i2c_handle,uint8_t device_address) {
-	Am2320_HandleTypeDef AM2320_;
+	Am2320_HandleTypeDef AM2320_ = {0};
 	AM2320_.i2c_handle = i2c_handle;
 	AM2320_.device_address = device_address;
 	return AM2320_;
@@ -50,24 +50,41 @@ uint8_t am2320_ReadValue(Am2320_HandleTypeDef *am2320)
 	{
 		return 2;
 	}
-	if (am2320->data[1] != 0x04 && am2320->data[0] != 0x03)
+	if (am2320->data[1] != 0x04 || am2320->data[0] != 0x03)
 	{
 		return 3;
+	}
+	uint16_t crc = 0xFFFFU;
+	for (uint8_t i = 0; i < 6U; i++)
+	{
+		crc ^= am2320->data[i];
+		for (uint8_t bit = 0; bit < 8U; bit++)
+		{
+			crc = (crc & 1U) ? (uint16_t)((crc >> 1U) ^ 0xA001U) : (uint16_t)(crc >> 1U);
+		}
+	}
+	if (crc != (uint16_t)(am2320->data[6] | ((uint16_t)am2320->data[7] << 8U)))
+	{
+		return 4;
 	}
 	return 0;
 }
 
-void am2320_GetTemperatureAndHumidity(Am2320_HandleTypeDef *am2320, float *temperature,float *humidity) {
-	int read = am2320_ReadValue(am2320);
-	if (read) {
-		// Simple exception handling
+uint8_t am2320_GetTemperatureAndHumidity(Am2320_HandleTypeDef *am2320, float *temperature,float *humidity) {
+	uint8_t result = am2320_ReadValue(am2320);
+	if (result != 0U) {
+		return result;
 	}
-	uint16_t temp_temperature = (am2320->data[5] | am2320->data[4] << 8);
-	if (temp_temperature & 0x8000) {
-		temp_temperature = -(int16_t) (temp_temperature & 0x7fff);
-	} else {
-		temp_temperature = (int16_t) temp_temperature;
+	uint16_t raw_temperature = (uint16_t)(am2320->data[5] | ((uint16_t)am2320->data[4] << 8U));
+	uint16_t raw_humidity = (uint16_t)(am2320->data[3] | ((uint16_t)am2320->data[2] << 8U));
+	int16_t signed_temperature = (int16_t)(raw_temperature & 0x7FFFU);
+	if ((raw_temperature & 0x8000U) != 0U) {
+		signed_temperature = (int16_t)-signed_temperature;
 	}
-	*temperature = (float) temp_temperature / 10.0;
-	*humidity = (float) (am2320->data[3] | am2320->data[2] << 8) / 10.0;
+	if ((signed_temperature < -400) || (signed_temperature > 800) || (raw_humidity > 1000U)) {
+		return 5;
+	}
+	*temperature = (float)signed_temperature / 10.0f;
+	*humidity = (float)raw_humidity / 10.0f;
+	return 0;
 }
