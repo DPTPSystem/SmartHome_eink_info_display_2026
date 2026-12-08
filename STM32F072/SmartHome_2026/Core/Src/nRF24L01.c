@@ -15,7 +15,8 @@
 */
 
 #include "main.h"
-#include "NRF24L01.h"
+#include <stdint.h>
+#include "nRF24L01.h"
 
 uint8_t RXAddress[] = {RADIO_ADDRESS_1, RADIO_ADDRESS_2, RADIO_ADDRESS_3, RADIO_ADDRESS_4, RADIO_ADDRESS_5};
 //uint8_t status = 0;
@@ -190,7 +191,7 @@ void RadioReset(void)
 	CE_Enable();
 }
 
-void NRF24_Init ()
+bool NRF24_Init(void)
 {
 	// disable the chip before configuring the device
 	CE_Disable();
@@ -198,7 +199,7 @@ void NRF24_Init ()
 	// reset everything
 	nrf24_reset (0);
 
-	// Saját konfig
+	// Sajï¿½t konfig
 	//All enabled
 	nrf24_WriteReg(CONFIG, 0);
 
@@ -234,9 +235,19 @@ void NRF24_Init ()
 	//PWR_UP = enabled, PRX = enabled
 	nrf24_WriteReg(CONFIG, 0x3B);    // 3B - 0 011 1011
 
+	// The radio needs at least 1.5 ms after PWR_UP before register access.
+	HAL_Delay(2U);
+
+	if ((nrf24_ReadReg(CONFIG) != 0x3B) ||
+	    (nrf24_ReadReg(RF_CH) != RF_CHANNEL))
+	{
+		CE_Disable();
+		return false;
+	}
+
 	// Enable the chip after configuring the device
 	CE_Enable();
-
+	return true;
 }
 
 
@@ -265,9 +276,9 @@ void NRF24_TxMode (uint8_t *Address, uint8_t channel)
 
 /**
  * Fontos!
- * Az SPI sebessége mind a vevõ, mind az adónál, fontos, hogy egyforma legyen.
- * Adatok vételezése szempontjából ez nem érdekes, de, ha küldeni is akarunk adatot
- * mondjuk nyugtázni, akkor muszáj, hogy azonos sebességgel mûködjön az adó és a vevõ is.
+ * Az SPI sebessï¿½ge mind a vevï¿½, mind az adï¿½nï¿½l, fontos, hogy egyforma legyen.
+ * Adatok vï¿½telezï¿½se szempontjï¿½bï¿½l ez nem ï¿½rdekes, de, ha kï¿½ldeni is akarunk adatot
+ * mondjuk nyugtï¿½zni, akkor muszï¿½j, hogy azonos sebessï¿½ggel mï¿½kï¿½djï¿½n az adï¿½ ï¿½s a vevï¿½ is.
  */
 // transmit the data
 uint8_t NRF24_Transmit (uint8_t *data)

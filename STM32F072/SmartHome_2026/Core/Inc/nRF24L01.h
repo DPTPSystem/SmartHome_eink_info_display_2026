@@ -17,8 +17,11 @@
 #ifndef INC_NRF24L01_H_
 #define INC_NRF24L01_H_
 
+#include <stdbool.h>
+#include <stdint.h>
+
 void RadioReset(void);
-void NRF24_Init ();
+bool NRF24_Init(void);
 
 void NRF24_TxMode (uint8_t *Address, uint8_t channel);
 uint8_t NRF24_Transmit (uint8_t *data);
@@ -28,6 +31,8 @@ uint8_t isDataAvailable (int pipenum);
 void NRF24_Receive (uint8_t *data);
 
 void NRF24_ReadAll (uint8_t *data);
+
+uint8_t nrf24_ReadReg (uint8_t Reg);
 
 /* Memory Map */
 #define CONFIG      0x00

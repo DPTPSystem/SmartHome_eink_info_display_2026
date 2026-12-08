@@ -50,14 +50,14 @@ Nem titkolt célom a saját szorakoztatásom mellett a megváltozott világ (202
 
 # Fejlesztési állapot
 
-*Utolsó frissítés: 2026-12-07 · Fejlesztési ág: `master`*
+*Utolsó frissítés: 2026-12-08 · Fejlesztési ág: `master`*
 
 - **Hardver:** STM32F072CBT6, 16 KB SRAM, 128 KB Flash; a linker-script a teljes 128 KB-ot engedélyezi.
-- **Periféria és érintés:** a CubeMX-ben az I2C1 (PB6/PB7) és az SPI2 (PB10/PB14/PB15) konfigurálva van. A GT911 külön drivere I2C-n, 20 ms-os lekérdezéssel olvassa az érintéseket. Az első lap felső jobb oldali érintőnégyzete megnyitja az óra/dátum beállító lapot; annak alsó gombja menti a változtatásokat és visszatér. A nagy `HH:MM` és numerikus `YYYY-MM-DD` mezők fölötti/alatti érintések növelik/csökkentik a megfelelő óra-, perc-, év-, hónap- vagy napértéket. A változások csak visszatéréskor kerülnek az RTC-be. A második lap egyszínű háttérrel készül, külön teljes képernyős bitmap nélkül. Az INT (PA12) resetkor címet választ, utána felhúzás nélküli bemenet; EXTI-t jelenleg nem használ. Az nRF24L01 és a DS18B20 driverek még nincsenek integrálva.
+- **Periféria és érintés:** a CubeMX-ben az I2C1 (PB6/PB7) és az SPI2 (PB10/PB14/PB15) konfigurálva van. A GT911 külön drivere I2C-n, 20 ms-os lekérdezéssel olvassa az érintéseket. Az első lap felső jobb oldali érintőnégyzete megnyitja az óra/dátum beállító lapot; annak alsó gombja menti a változtatásokat és visszatér. A nagy `HH:MM` és numerikus `YYYY-MM-DD` mezők fölötti/alatti érintések növelik/csökkentik a megfelelő óra-, perc-, év-, hónap- vagy napértéket. A változások csak visszatéréskor kerülnek az RTC-be. A második lap egyszínű háttérrel készül, külön teljes képernyős bitmap nélkül. Az INT (PA12) resetkor címet választ, utána felhúzás nélküli bemenet; EXTI-t jelenleg nem használ. Az nRF24L01 SPI2-n induláskor inicializálódik, és a CONFIG/RF_CH regiszterek visszaolvasásával ellenőrzi a kommunikációt; adatküldés és -vétel még nincs bekötve. A DS18B20 driver még nincs integrálva.
 - **Kijelző:** a UC8179 driver szöveget és 1 bites bitmapet rajzol. A képkocka 100 bájtos sorbufferrel készül, teljes framebuffer nélkül.
 - **Háttér, frissítés és RTC:** az első lap 800×480-as, 1 bites háttérképe Flash-ben van; a változó mezők fix szélességgel, részleges frissítéssel frissíthetők. Az RTC 32,768 kHz-es LSE kvarcról jár; az óra `HH:MM` formában percenként, a dátum napváltáskor frissül. Az első LSI→LSE átállás megőrzi a korábbi RTC-naptárat. A CubeMX által generált induláskori dátum- és időbeállítás ki lett kapcsolva, hogy ne írja felül az RTC értékeit. A polaritást és a részleges frissítést a projektgazda hardveren ellenőrizte.
 - **Mért idők:** a korábbi tesztben első indulás kb. **3,93 s**, részleges frissítés kb. **520 ms**.
-- **Memória:** az egyetlen háttérkép 48 000 B; a legutóbbi build 86 956 B Flash-t (86 936 B text + 20 B data) és 4 052 B BSS-t használ. Egy második, teljes 48 000 B-os háttér 3 884 B-tal túllépné a 128 KiB Flash-kapacitást.
+- **Memória:** az egyetlen háttérkép 48 000 B; a legutóbbi build 90 156 B Flash-t (90 128 B text + 28 B data) és 4 052 B BSS-t használ. A 128 KiB Flash-ből 40 916 B áll rendelkezésre.
 - **Hátravan:** a beállító oldal hardveres próbája, a szenzorok és drivereik integrálása, valamint a további oldalak.
 
 ## Fordítás és hibakeresés VS Code-ban

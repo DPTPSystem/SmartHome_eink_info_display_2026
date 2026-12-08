@@ -1,0 +1,937 @@
+#include "main.h"
+#include "app_ui.h"
+#include "bg800x480_1bit.h"
+
+static EPD_UC8179 *epd_display;
+static RTC_HandleTypeDef *ui_rtc;
+
+
+static uint8_t displayed_hour;
+static uint8_t displayed_minute;
+static uint8_t displayed_year;
+static uint8_t displayed_month;
+static uint8_t displayed_date;
+static uint8_t displayed_weekday;
+
+typedef enum
+{
+  APP_PAGE_HOME = 0,
+  APP_PAGE_CLOCK_SETTINGS
+} AppPage;
+
+typedef enum
+{
+  SETTINGS_FIELD_NONE = 0,
+  SETTINGS_FIELD_HOUR,
+  SETTINGS_FIELD_MINUTE,
+  SETTINGS_FIELD_YEAR,
+  SETTINGS_FIELD_MONTH,
+  SETTINGS_FIELD_DAY
+} SettingsField;
+
+#define SETTINGS_DIRTY_HOUR   0x01U
+#define SETTINGS_DIRTY_MINUTE 0x02U
+#define SETTINGS_DIRTY_YEAR   0x04U
+#define SETTINGS_DIRTY_MONTH  0x08U
+#define SETTINGS_DIRTY_DAY    0x10U
+#define SETTINGS_DIRTY_DATE   (SETTINGS_DIRTY_YEAR | \
+                               SETTINGS_DIRTY_MONTH | \
+                               SETTINGS_DIRTY_DAY)
+
+static AppPage current_page;
+static bool touch_contact_active;
+static RTC_TimeTypeDef settings_time;
+static RTC_DateTypeDef settings_date;
+static uint8_t settings_dirty_fields;
+
+static void remember_displayed_rtc(const RTC_TimeTypeDef *time,
+                                   const RTC_DateTypeDef *date)
+{
+  displayed_hour = time->Hours;
+  displayed_minute = time->Minutes;
+  displayed_year = date->Year;
+  displayed_month = date->Month;
+  displayed_date = date->Date;
+  displayed_weekday = date->WeekDay;
+}
+
+static bool ui_is_valid_rtc_calendar(const RTC_TimeTypeDef *time,
+                                     const RTC_DateTypeDef *date)
+{
+  return (time->Hours <= 23U) && (time->Minutes <= 59U) &&
+         (date->Year <= 99U) && (date->Month >= 1U) && (date->Month <= 12U) &&
+         (date->Date >= 1U) && (date->Date <= 31U) &&
+         (date->WeekDay >= RTC_WEEKDAY_MONDAY) &&
+         (date->WeekDay <= RTC_WEEKDAY_SUNDAY);
+}
+
+static void read_current_rtc(RTC_TimeTypeDef *time, RTC_DateTypeDef *date)
+{
+  if (HAL_RTC_GetTime(ui_rtc, time, RTC_FORMAT_BIN) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_RTC_GetDate(ui_rtc, date, RTC_FORMAT_BIN) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (!ui_is_valid_rtc_calendar(time, date))
+  {
+    Error_Handler();
+  }
+}
+
+static void write_two_digits(char *text, uint8_t value)
+{
+  text[0] = (char)('0' + (value / 10U));
+  text[1] = (char)('0' + (value % 10U));
+}
+
+static bool format_date_text(char *text, const RTC_DateTypeDef *date)
+{
+  static const char *const weekdays[] =
+  {
+    "", "Hétfő", "Kedd", "Szerda", "Csütörtök",
+    "Péntek", "Szombat", "Vasárnap"
+  };
+  const char *weekday;
+  uint8_t index = 0U;
+
+  if ((date->WeekDay < RTC_WEEKDAY_MONDAY) ||
+      (date->WeekDay > RTC_WEEKDAY_SUNDAY))
+  {
+    return false;
+  }
+
+  weekday = weekdays[date->WeekDay];
+  text[0] = '2';
+  text[1] = '0';
+  write_two_digits(&text[2], date->Year);
+  text[4] = '-';
+  write_two_digits(&text[5], date->Month);
+  text[7] = '-';
+  write_two_digits(&text[8], date->Date);
+  text[10] = ' ';
+  while (weekday[index] != '\0')
+  {
+    text[11U + index] = weekday[index];
+    index++;
+  }
+  text[11U + index] = '\0';
+
+  return true;
+}
+
+static void format_time_text(char *text, const RTC_TimeTypeDef *time)
+{
+  write_two_digits(&text[0], time->Hours);
+  text[2] = ':';
+  write_two_digits(&text[3], time->Minutes);
+  text[5] = '\0';
+}
+
+static void format_numeric_date_text(char *text, const RTC_DateTypeDef *date)
+{
+  text[0] = '2';
+  text[1] = '0';
+  write_two_digits(&text[2], date->Year);
+  text[4] = '-';
+  write_two_digits(&text[5], date->Month);
+  text[7] = '-';
+  write_two_digits(&text[8], date->Date);
+  text[10] = '\0';
+}
+
+static EPD_UC8179_Status refresh_clock_fields(const RTC_TimeTypeDef *time,
+                                             const RTC_DateTypeDef *date,
+                                             bool refresh_time,
+                                             bool refresh_date)
+{
+  char time_text[6];
+  char date_text[32];
+  EPD_UC8179_Status status;
+
+  status = EPD_UC8179_BeginFrame(epd_display, EPD_UC8179_COLOR_WHITE);
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+
+  if (refresh_time)
+  {
+    format_time_text(time_text, time);
+    status = EPD_UC8179_DrawTextField(epd_display,
+                                      time_text,
+                                      50U,
+                                      15U,
+                                      144U,
+                                      EPD_UC8179_TEXT_SIZE_32,
+                                      EPD_UC8179_COLOR_BLACK);
+    if (status != EPD_UC8179_OK)
+    {
+      return status;
+    }
+  }
+
+  if (refresh_date)
+  {
+    if (!format_date_text(date_text, date))
+    {
+      return EPD_UC8179_INVALID_TEXT;
+    }
+    status = EPD_UC8179_DrawTextField(epd_display,
+                                      date_text,
+                                      50U,
+                                      80U,
+                                      338U,
+                                      EPD_UC8179_TEXT_SIZE_16,
+                                      EPD_UC8179_COLOR_BLACK);
+    if (status != EPD_UC8179_OK)
+    {
+      return status;
+    }
+  }
+
+  return EPD_UC8179_RefreshPartial(epd_display);
+}
+
+static EPD_UC8179_Status update_clock_display(void)
+{
+  RTC_TimeTypeDef current_time = {0};
+  RTC_DateTypeDef current_date = {0};
+  bool refresh_time;
+  bool refresh_date;
+  EPD_UC8179_Status status;
+
+  read_current_rtc(&current_time, &current_date);
+  refresh_time = (current_time.Hours != displayed_hour) ||
+                 (current_time.Minutes != displayed_minute);
+  refresh_date = (current_date.Year != displayed_year) ||
+                 (current_date.Month != displayed_month) ||
+                 (current_date.Date != displayed_date) ||
+                 (current_date.WeekDay != displayed_weekday);
+
+  if (!refresh_time && !refresh_date)
+  {
+    return EPD_UC8179_OK;
+  }
+
+  status = refresh_clock_fields(&current_time,
+                                &current_date,
+                                refresh_time,
+                                refresh_date);
+  if (status == EPD_UC8179_OK)
+  {
+    remember_displayed_rtc(&current_time, &current_date);
+  }
+  return status;
+}
+
+static bool dates_equal(const RTC_DateTypeDef *left,
+                        const RTC_DateTypeDef *right)
+{
+  return (left->Year == right->Year) &&
+         (left->Month == right->Month) &&
+         (left->Date == right->Date) &&
+         (left->WeekDay == right->WeekDay);
+}
+
+static bool time_fields_equal(const RTC_TimeTypeDef *left,
+                              const RTC_TimeTypeDef *right)
+{
+  return (left->Hours == right->Hours) &&
+         (left->Minutes == right->Minutes);
+}
+
+static uint8_t days_in_month(uint8_t year, uint8_t month)
+{
+  static const uint8_t month_lengths[] =
+  {
+    31U, 28U, 31U, 30U, 31U, 30U,
+    31U, 31U, 30U, 31U, 30U, 31U
+  };
+
+  if ((month == 2U) && ((year % 4U) == 0U))
+  {
+    return 29U;
+  }
+  return month_lengths[month - 1U];
+}
+
+static uint8_t weekday_for_date(const RTC_DateTypeDef *date)
+{
+  uint16_t elapsed_days = 0U;
+
+  for (uint16_t year = 0U; year < date->Year; year++)
+  {
+    elapsed_days = (uint16_t)(elapsed_days +
+        ((((uint8_t)year % 4U) == 0U) ? 366U : 365U));
+  }
+  for (uint8_t month = 1U; month < date->Month; month++)
+  {
+    elapsed_days = (uint16_t)(elapsed_days +
+                              days_in_month(date->Year, month));
+  }
+  elapsed_days = (uint16_t)(elapsed_days + date->Date - 1U);
+
+  return (uint8_t)(((elapsed_days + 5U) % 7U) + RTC_WEEKDAY_MONDAY);
+}
+
+static void normalize_settings_date(void)
+{
+  uint8_t maximum_day = days_in_month(settings_date.Year, settings_date.Month);
+
+  if (settings_date.Date > maximum_day)
+  {
+    settings_date.Date = maximum_day;
+  }
+  settings_date.WeekDay = weekday_for_date(&settings_date);
+}
+
+static EPD_UC8179_Status refresh_settings_fields(bool refresh_time,
+                                                 bool refresh_date)
+{
+  char time_text[6];
+  char date_text[11];
+  EPD_UC8179_Status status;
+
+  status = EPD_UC8179_BeginFrame(epd_display, EPD_UC8179_COLOR_WHITE);
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+
+  if (refresh_time)
+  {
+    format_time_text(time_text, &settings_time);
+    status = EPD_UC8179_DrawTextField(epd_display,
+                                      time_text,
+                                      205U,
+                                      130U,
+                                      390U,
+                                      EPD_UC8179_TEXT_SIZE_NUMERIC_FIT,
+                                      EPD_UC8179_COLOR_BLACK);
+    if (status != EPD_UC8179_OK)
+    {
+      return status;
+    }
+  }
+
+  if (refresh_date)
+  {
+    format_numeric_date_text(date_text, &settings_date);
+    status = EPD_UC8179_DrawTextField(epd_display,
+                                      date_text,
+                                      220U,
+                                      328U,
+                                      360U,
+                                      EPD_UC8179_TEXT_SIZE_48,
+                                      EPD_UC8179_COLOR_BLACK);
+    if (status != EPD_UC8179_OK)
+    {
+      return status;
+    }
+  }
+
+  return EPD_UC8179_RefreshPartial(epd_display);
+}
+
+static EPD_UC8179_Status draw_settings_page(void)
+{
+  static const struct
+  {
+    const char *text;
+    uint16_t x;
+    uint16_t y;
+    EPD_UC8179_TextSize size;
+  } labels[] =
+  {
+    {"ORA / DATUM BEALLITAS", 211U, 18U, EPD_UC8179_TEXT_SIZE_24},
+    {"+", 271U, 70U, EPD_UC8179_TEXT_SIZE_32},
+    {"+", 505U, 70U, EPD_UC8179_TEXT_SIZE_32},
+    {"-", 271U, 242U, EPD_UC8179_TEXT_SIZE_32},
+    {"-", 505U, 242U, EPD_UC8179_TEXT_SIZE_32},
+    {"+", 283U, 294U, EPD_UC8179_TEXT_SIZE_24},
+    {"+", 427U, 294U, EPD_UC8179_TEXT_SIZE_24},
+    {"+", 535U, 294U, EPD_UC8179_TEXT_SIZE_24},
+    {"-", 283U, 382U, EPD_UC8179_TEXT_SIZE_24},
+    {"-", 427U, 382U, EPD_UC8179_TEXT_SIZE_24},
+    {"-", 535U, 382U, EPD_UC8179_TEXT_SIZE_24},
+    {"MENTES", 660U, 444U, EPD_UC8179_TEXT_SIZE_16},
+    {"<", 760U, 438U, EPD_UC8179_TEXT_SIZE_32}
+  };
+  char time_text[6];
+  char date_text[11];
+  EPD_UC8179_Status status;
+
+  format_time_text(time_text, &settings_time);
+  format_numeric_date_text(date_text, &settings_date);
+
+  status = EPD_UC8179_SetSolidPageBackground(epd_display,
+                                             EPD_UC8179_COLOR_WHITE);
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+  status = EPD_UC8179_BeginFrame(epd_display, EPD_UC8179_COLOR_WHITE);
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+
+  for (uint8_t index = 0U;
+       index < (uint8_t)(sizeof(labels) / sizeof(labels[0]));
+       index++)
+  {
+    status = EPD_UC8179_DrawText(epd_display,
+                                 labels[index].text,
+                                 labels[index].x,
+                                 labels[index].y,
+                                 labels[index].size,
+                                 EPD_UC8179_COLOR_BLACK);
+    if (status != EPD_UC8179_OK)
+    {
+      return status;
+    }
+  }
+
+  status = EPD_UC8179_DrawTextField(epd_display,
+                                    time_text,
+                                    205U,
+                                    130U,
+                                    390U,
+                                    EPD_UC8179_TEXT_SIZE_NUMERIC_FIT,
+                                    EPD_UC8179_COLOR_BLACK);
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+  status = EPD_UC8179_DrawTextField(epd_display,
+                                    date_text,
+                                    220U,
+                                    328U,
+                                    360U,
+                                    EPD_UC8179_TEXT_SIZE_48,
+                                    EPD_UC8179_COLOR_BLACK);
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+  return EPD_UC8179_Refresh(epd_display);
+}
+
+static EPD_UC8179_Status draw_first_page(void)
+{
+  RTC_TimeTypeDef current_time = {0};
+  RTC_DateTypeDef current_date = {0};
+  char time_text[6];
+  char date_text[32];
+  /* Demo readings; replace these with RTC and sensor data when available. */
+  static const struct
+  {
+    uint16_t x;
+    uint16_t y;
+    uint16_t width;
+    EPD_UC8179_TextSize size;
+    float value;
+  } values[] =
+  {
+    {120U, 160U, 60U, EPD_UC8179_TEXT_SIZE_16, 21.5f},
+    {120U, 196U, 60U, EPD_UC8179_TEXT_SIZE_16, 48.0f},
+    {310U, 160U, 60U, EPD_UC8179_TEXT_SIZE_16, -2.3f},
+    {310U, 196U, 60U, EPD_UC8179_TEXT_SIZE_16, 73.1f},
+    {202U, 250U, 60U, EPD_UC8179_TEXT_SIZE_16, 28.5f},
+    {202U, 368U, 60U, EPD_UC8179_TEXT_SIZE_16, 33.2f},
+    {270U, 250U, 60U, EPD_UC8179_TEXT_SIZE_16, 24.7f},
+    {270U, 368U, 60U, EPD_UC8179_TEXT_SIZE_16, 26.2f},
+    {248U, 310U, 30U, EPD_UC8179_TEXT_SIZE_8, 1.5},
+    { 37U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 27.1f},
+    {120U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 21.8f},
+    {203U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 22.0f},
+    {286U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 21.7f},
+    {369U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 21.5f},
+    {452U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 20.4f},
+    {535U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 19.8f},
+    {618U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 22.3f},
+    {702U, 444U, 50U, EPD_UC8179_TEXT_SIZE_16, 18.0f}
+  };
+  EPD_UC8179_Status status;
+
+  read_current_rtc(&current_time, &current_date);
+  if (!format_date_text(date_text, &current_date))
+  {
+    return EPD_UC8179_INVALID_TEXT;
+  }
+  format_time_text(time_text, &current_time);
+
+  status = EPD_UC8179_SetPageBackground(epd_display,
+                                        bg800x480_1bit,
+                                        sizeof(bg800x480_1bit));
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+  status = EPD_UC8179_BeginFrame(epd_display, EPD_UC8179_COLOR_WHITE);
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+
+  status = EPD_UC8179_DrawTextField(epd_display,
+                                    time_text,
+                                    50U,
+                                    15U,
+                                    144U,
+                                    EPD_UC8179_TEXT_SIZE_32,
+                                    EPD_UC8179_COLOR_BLACK);
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+  status = EPD_UC8179_DrawTextField(epd_display,
+                                    date_text,
+                                    50U,
+                                    80U,
+                                    338U,
+                                    EPD_UC8179_TEXT_SIZE_16,
+                                    EPD_UC8179_COLOR_BLACK);
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+  status = EPD_UC8179_DrawTextField(epd_display,
+                                    "HOSZIVATTYU: MUKODIK",
+                                    410U,
+                                    250U,
+                                    330U,
+                                    EPD_UC8179_TEXT_SIZE_16,
+                                    EPD_UC8179_COLOR_BLACK);
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+  for (uint8_t index = 0U;
+       index < (uint8_t)(sizeof(values) / sizeof(values[0]));
+       index++)
+  {
+    status = EPD_UC8179_DrawFloatField(epd_display,
+                                       values[index].value,
+                                       1U,
+                                       values[index].x,
+                                       values[index].y,
+                                       values[index].width,
+                                       values[index].size,
+                                       EPD_UC8179_COLOR_BLACK);
+    if (status != EPD_UC8179_OK)
+    {
+      return status;
+    }
+  }
+
+  status = EPD_UC8179_Refresh(epd_display);
+  if (status == EPD_UC8179_OK)
+  {
+    remember_displayed_rtc(&current_time, &current_date);
+  }
+  return status;
+}
+
+static SettingsField settings_field_for_touch(const GT911_TouchPoint *point,
+                                              int8_t *direction)
+{
+  bool time_row;
+  bool date_row;
+
+  if ((point->y >= 65U) && (point->y <= 120U))
+  {
+    *direction = 1;
+    time_row = true;
+    date_row = false;
+  }
+  else if ((point->y >= 238U) && (point->y <= 280U))
+  {
+    *direction = -1;
+    time_row = true;
+    date_row = false;
+  }
+  else if ((point->y >= 294U) && (point->y <= 322U))
+  {
+    *direction = 1;
+    time_row = false;
+    date_row = true;
+  }
+  else if ((point->y >= 380U) && (point->y <= 414U))
+  {
+    *direction = -1;
+    time_row = false;
+    date_row = true;
+  }
+  else
+  {
+    return SETTINGS_FIELD_NONE;
+  }
+
+  if (time_row)
+  {
+    if ((point->x >= 205U) && (point->x <= 361U))
+    {
+      return SETTINGS_FIELD_HOUR;
+    }
+    if ((point->x >= 439U) && (point->x <= 595U))
+    {
+      return SETTINGS_FIELD_MINUTE;
+    }
+  }
+  if (date_row)
+  {
+    if ((point->x >= 220U) && (point->x <= 364U))
+    {
+      return SETTINGS_FIELD_YEAR;
+    }
+    if ((point->x >= 400U) && (point->x <= 472U))
+    {
+      return SETTINGS_FIELD_MONTH;
+    }
+    if ((point->x >= 508U) && (point->x <= 580U))
+    {
+      return SETTINGS_FIELD_DAY;
+    }
+  }
+  return SETTINGS_FIELD_NONE;
+}
+
+static EPD_UC8179_Status adjust_settings_value(SettingsField field,
+                                               int8_t direction)
+{
+  RTC_DateTypeDef previous_date;
+  uint8_t previous_value;
+
+  switch (field)
+  {
+    case SETTINGS_FIELD_HOUR:
+      previous_value = settings_time.Hours;
+      settings_time.Hours = (direction > 0) ?
+          (uint8_t)((settings_time.Hours + 1U) % 24U) :
+          (uint8_t)((settings_time.Hours == 0U) ? 23U :
+                    (settings_time.Hours - 1U));
+      if (settings_time.Hours == previous_value)
+      {
+        return EPD_UC8179_OK;
+      }
+      settings_dirty_fields |= SETTINGS_DIRTY_HOUR;
+      return refresh_settings_fields(true, false);
+
+    case SETTINGS_FIELD_MINUTE:
+      previous_value = settings_time.Minutes;
+      settings_time.Minutes = (direction > 0) ?
+          (uint8_t)((settings_time.Minutes + 1U) % 60U) :
+          (uint8_t)((settings_time.Minutes == 0U) ? 59U :
+                    (settings_time.Minutes - 1U));
+      if (settings_time.Minutes == previous_value)
+      {
+        return EPD_UC8179_OK;
+      }
+      settings_dirty_fields |= SETTINGS_DIRTY_MINUTE;
+      return refresh_settings_fields(true, false);
+
+    case SETTINGS_FIELD_YEAR:
+      previous_date = settings_date;
+      settings_date.Year = (direction > 0) ?
+          (uint8_t)((settings_date.Year + 1U) % 100U) :
+          (uint8_t)((settings_date.Year == 0U) ? 99U :
+                    (settings_date.Year - 1U));
+      break;
+
+    case SETTINGS_FIELD_MONTH:
+      previous_date = settings_date;
+      if (direction > 0)
+      {
+        if (settings_date.Month == 12U)
+        {
+          settings_date.Month = 1U;
+          settings_date.Year = (uint8_t)((settings_date.Year + 1U) % 100U);
+        }
+        else
+        {
+          settings_date.Month++;
+        }
+      }
+      else if (settings_date.Month == 1U)
+      {
+        settings_date.Month = 12U;
+        settings_date.Year = (uint8_t)((settings_date.Year == 0U) ?
+                                       99U : (settings_date.Year - 1U));
+      }
+      else
+      {
+        settings_date.Month--;
+      }
+      break;
+
+    case SETTINGS_FIELD_DAY:
+      previous_date = settings_date;
+      if (direction > 0)
+      {
+        if (settings_date.Date >=
+            days_in_month(settings_date.Year, settings_date.Month))
+        {
+          settings_date.Date = 1U;
+          if (settings_date.Month == 12U)
+          {
+            settings_date.Month = 1U;
+            settings_date.Year =
+                (uint8_t)((settings_date.Year + 1U) % 100U);
+          }
+          else
+          {
+            settings_date.Month++;
+          }
+        }
+        else
+        {
+          settings_date.Date++;
+        }
+      }
+      else if (settings_date.Date == 1U)
+      {
+        if (settings_date.Month == 1U)
+        {
+          settings_date.Month = 12U;
+          settings_date.Year = (uint8_t)((settings_date.Year == 0U) ?
+                                         99U : (settings_date.Year - 1U));
+        }
+        else
+        {
+          settings_date.Month--;
+        }
+        settings_date.Date =
+            days_in_month(settings_date.Year, settings_date.Month);
+      }
+      else
+      {
+        settings_date.Date--;
+      }
+      break;
+
+    case SETTINGS_FIELD_NONE:
+    default:
+      return EPD_UC8179_OK;
+  }
+
+  normalize_settings_date();
+  if ((previous_date.Year == settings_date.Year) &&
+      (previous_date.Month == settings_date.Month) &&
+      (previous_date.Date == settings_date.Date))
+  {
+    return EPD_UC8179_OK;
+  }
+  if (previous_date.Year != settings_date.Year)
+  {
+    settings_dirty_fields |= SETTINGS_DIRTY_YEAR;
+  }
+  if (previous_date.Month != settings_date.Month)
+  {
+    settings_dirty_fields |= SETTINGS_DIRTY_MONTH;
+  }
+  if (previous_date.Date != settings_date.Date)
+  {
+    settings_dirty_fields |= SETTINGS_DIRTY_DAY;
+  }
+  return refresh_settings_fields(false, true);
+}
+
+static EPD_UC8179_Status update_settings_page(void)
+{
+  RTC_TimeTypeDef current_time = {0};
+  RTC_DateTypeDef current_date = {0};
+  RTC_TimeTypeDef previous_time = settings_time;
+  RTC_DateTypeDef previous_date = settings_date;
+  bool refresh_time;
+  bool refresh_date;
+
+  read_current_rtc(&current_time, &current_date);
+  if ((settings_dirty_fields & SETTINGS_DIRTY_HOUR) == 0U)
+  {
+    settings_time.Hours = current_time.Hours;
+  }
+  if ((settings_dirty_fields & SETTINGS_DIRTY_MINUTE) == 0U)
+  {
+    settings_time.Minutes = current_time.Minutes;
+  }
+
+  if ((settings_dirty_fields & SETTINGS_DIRTY_DATE) == 0U)
+  {
+    settings_date = current_date;
+  }
+  else
+  {
+    if ((settings_dirty_fields & SETTINGS_DIRTY_YEAR) == 0U)
+    {
+      settings_date.Year = current_date.Year;
+    }
+    if ((settings_dirty_fields & SETTINGS_DIRTY_MONTH) == 0U)
+    {
+      settings_date.Month = current_date.Month;
+    }
+    if ((settings_dirty_fields & SETTINGS_DIRTY_DAY) == 0U)
+    {
+      settings_date.Date = current_date.Date;
+    }
+    normalize_settings_date();
+  }
+
+  refresh_time = !time_fields_equal(&previous_time, &settings_time);
+  refresh_date = !dates_equal(&previous_date, &settings_date);
+  if (!refresh_time && !refresh_date)
+  {
+    return EPD_UC8179_OK;
+  }
+  return refresh_settings_fields(refresh_time, refresh_date);
+}
+
+static EPD_UC8179_Status open_settings_page(void)
+{
+  read_current_rtc(&settings_time, &settings_date);
+  settings_dirty_fields = 0U;
+  current_page = APP_PAGE_CLOCK_SETTINGS;
+  return draw_settings_page();
+}
+
+static EPD_UC8179_Status return_to_home_page(void)
+{
+  RTC_TimeTypeDef current_time = {0};
+  RTC_DateTypeDef current_date = {0};
+  bool time_changed =
+      (settings_dirty_fields &
+       (SETTINGS_DIRTY_HOUR | SETTINGS_DIRTY_MINUTE)) != 0U;
+  bool date_changed = (settings_dirty_fields & SETTINGS_DIRTY_DATE) != 0U;
+
+  if (time_changed || date_changed)
+  {
+    read_current_rtc(&current_time, &current_date);
+  }
+
+  if (date_changed)
+  {
+    if ((settings_dirty_fields & SETTINGS_DIRTY_YEAR) == 0U)
+    {
+      settings_date.Year = current_date.Year;
+    }
+    if ((settings_dirty_fields & SETTINGS_DIRTY_MONTH) == 0U)
+    {
+      settings_date.Month = current_date.Month;
+    }
+    if ((settings_dirty_fields & SETTINGS_DIRTY_DAY) == 0U)
+    {
+      settings_date.Date = current_date.Date;
+    }
+    normalize_settings_date();
+    if (HAL_RTC_SetDate(ui_rtc, &settings_date, RTC_FORMAT_BIN) != HAL_OK)
+    {
+      Error_Handler();
+    }
+  }
+
+  if (time_changed)
+  {
+    if ((settings_dirty_fields & SETTINGS_DIRTY_HOUR) == 0U)
+    {
+      settings_time.Hours = current_time.Hours;
+    }
+    if ((settings_dirty_fields & SETTINGS_DIRTY_MINUTE) == 0U)
+    {
+      settings_time.Minutes = current_time.Minutes;
+    }
+    settings_time.Seconds = 0U;
+    settings_time.TimeFormat = RTC_HOURFORMAT12_AM;
+    settings_time.DayLightSaving = RTC_DAYLIGHTSAVING_NONE;
+    settings_time.StoreOperation = RTC_STOREOPERATION_RESET;
+    if (HAL_RTC_SetTime(ui_rtc, &settings_time, RTC_FORMAT_BIN) != HAL_OK)
+    {
+      Error_Handler();
+    }
+  }
+
+  settings_dirty_fields = 0U;
+  current_page = APP_PAGE_HOME;
+  return draw_first_page();
+}
+
+static EPD_UC8179_Status process_touch_frame(
+    uint8_t point_count,
+    const GT911_TouchPoint points[GT911_MAX_TOUCHES])
+{
+  if (point_count == 0U)
+  {
+    touch_contact_active = false;
+    return EPD_UC8179_OK;
+  }
+  if (touch_contact_active)
+  {
+    return EPD_UC8179_OK;
+  }
+  touch_contact_active = true;
+
+  for (uint8_t index = 0U; index < point_count; index++)
+  {
+    const GT911_TouchPoint *point = &points[index];
+
+    if ((current_page == APP_PAGE_HOME) &&
+        (point->x >= 762U) && (point->x <= 787U) &&
+        (point->y >= 401U) && (point->y <= 426U))
+    {
+      return open_settings_page();
+    }
+    if ((current_page == APP_PAGE_CLOCK_SETTINGS) &&
+        (point->x >= 750U) && (point->x <= 799U) &&
+        (point->y >= 430U) && (point->y <= 479U))
+    {
+      return return_to_home_page();
+    }
+
+    if (current_page == APP_PAGE_CLOCK_SETTINGS)
+    {
+      int8_t direction = 0;
+      SettingsField field =
+          settings_field_for_touch(point, &direction);
+
+      if (field != SETTINGS_FIELD_NONE)
+      {
+        return adjust_settings_value(field, direction);
+      }
+    }
+  }
+  return EPD_UC8179_OK;
+}
+
+
+EPD_UC8179_Status AppUI_Init(EPD_UC8179 *display, RTC_HandleTypeDef *rtc)
+{
+  if ((display == NULL) || (rtc == NULL))
+  {
+    return EPD_UC8179_INVALID_ARGUMENT;
+  }
+
+  epd_display = display;
+  ui_rtc = rtc;
+  current_page = APP_PAGE_HOME;
+  touch_contact_active = false;
+  settings_dirty_fields = 0U;
+  return draw_first_page();
+}
+
+EPD_UC8179_Status AppUI_ProcessTouchFrame(
+    uint8_t point_count,
+    const GT911_TouchPoint points[GT911_MAX_TOUCHES])
+{
+  return process_touch_frame(point_count, points);
+}
+
+EPD_UC8179_Status AppUI_Update(void)
+{
+  if (current_page == APP_PAGE_HOME)
+  {
+    return update_clock_display();
+  }
+  return update_settings_page();
+}

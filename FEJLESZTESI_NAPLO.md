@@ -82,3 +82,15 @@ Ez az oldal a projekt fejlesztéséről folytatott beszélgetés és a kapcsoló
 40. A második lapon nagy `HH:MM` és numerikus `YYYY-MM-DD` jelenik meg. A mezők fölötti/alatti érintés növeli/csökkenti az órát, percet, évet, hónapot vagy napot; a dátum részei külön állíthatók. A naptárváltás, a szökőévek és a hét napja is kezelve van.
 41. Az értékek a beállító lapon RAM-ban maradnak; csak visszalépéskor íródnak az RTC-be. A nem módosított mezők tovább követik a járó RTC-t.
 42. A Debug build sikeres: 86 936 B text, 20 B data és 4 052 B BSS. Megmaradtak a korábbi `sTime`/`sDate` és RWX linkerfigyelmeztetések. A beállító oldal fizikai érintési és RTC-mentési próbája még hátravan.
+
+## nRF24L01 induláskori inicializálás — 2026-12-08
+
+43. Az nRF24L01 driver SPI2-n csatlakozott az alkalmazás indulási útvonalához. Az inicializáló függvény a konfiguráció után legalább 1,5 ms-ot vár, majd a CONFIG és RF_CH regiszterek visszaolvasásával ellenőrzi a SPI-kommunikációt; sikertelenség esetén a főprogram hibakezelőjére lép.
+44. A CSN kimenet induló szintje magasra került. Az adatküldés/-vétel és a hardveres rádióteszt még hátravan.
+45. A Debug build sikeres: 89 644 B text, 28 B data és 4 052 B BSS. A már meglévő `sTime`/`sDate` és RWX linkerfigyelmeztetések továbbra is megjelennek.
+
+## Felületi logika külön modulban — 2026-12-08
+
+46. A kijelző és az oldalak állapota, a rajzolás, az óra/dátum mezők frissítése és az érintésből eredő felületi műveletek az `app_ui.c` modulba kerültek. A `main.c` az eszközök inicializálását és a UI periodikus hívásait végzi.
+47. A Debug build sikeres: 89 944 B text, 28 B data és 4 052 B BSS. A korábbi `sTime`/`sDate` és RWX linkerfigyelmeztetések megmaradtak.
+48. Az `Error_Handler` most a LED-et három rövid villanással jelzi, majd szünetet tart és ismétel. Az IRQ-tiltás eltávolítása lehetővé teszi, hogy a SysTick tovább növelje a HAL tickjét, így a `HAL_Delay()` nem akad meg. A Debug build sikeres: 90 128 B text, 28 B data és 4 052 B BSS.
