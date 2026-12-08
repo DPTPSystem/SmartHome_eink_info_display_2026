@@ -94,3 +94,7 @@ Ez az oldal a projekt fejlesztéséről folytatott beszélgetés és a kapcsoló
 46. A kijelző és az oldalak állapota, a rajzolás, az óra/dátum mezők frissítése és az érintésből eredő felületi műveletek az `app_ui.c` modulba kerültek. A `main.c` az eszközök inicializálását és a UI periodikus hívásait végzi.
 47. A Debug build sikeres: 89 944 B text, 28 B data és 4 052 B BSS. A korábbi `sTime`/`sDate` és RWX linkerfigyelmeztetések megmaradtak.
 48. Az `Error_Handler` most a LED-et három rövid villanással jelzi, majd szünetet tart és ismétel. Az IRQ-tiltás eltávolítása lehetővé teszi, hogy a SysTick tovább növelje a HAL tickjét, így a `HAL_Delay()` nem akad meg. A Debug build sikeres: 90 128 B text, 28 B data és 4 052 B BSS.
+
+## nRF-adatok fogadása — 2026-12-09
+
+49. A projektgazda hardveren ellenőrizte: az nRF-adatcsomag fogadása működik, és a frissítés megjelenik a kijelzőn.

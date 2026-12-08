@@ -50,7 +50,7 @@ Nem titkolt célom a saját szorakoztatásom mellett a megváltozott világ (202
 
 # Fejlesztési állapot
 
-*Utolsó frissítés: 2026-12-08 · Fejlesztési ág: `nrf-tx-rx`*
+*Utolsó frissítés: 2026-12-09 · Fejlesztési ág: `nrf-tx-rx`*
 
 - **Hardver:** STM32F072CBT6, 16 KB SRAM, 128 KB Flash; a linker-script a teljes 128 KB-ot engedélyezi.
 - **Periféria és érintés:** a CubeMX-ben az I2C1 (PB6/PB7) és az SPI2 (PB10/PB14/PB15) konfigurálva van. A GT911 külön drivere I2C-n, 20 ms-os lekérdezéssel olvassa az érintéseket. Az első lap felső jobb oldali érintőnégyzete megnyitja az óra/dátum beállító lapot; annak alsó gombja menti a változtatásokat és visszatér. A nagy `HH:MM` és numerikus `YYYY-MM-DD` mezők fölötti/alatti érintések növelik/csökkentik a megfelelő óra-, perc-, év-, hónap- vagy napértéket. A változások csak visszatéréskor kerülnek az RTC-be. A második lap egyszínű háttérrel készül, külön teljes képernyős bitmap nélkül. Az INT (PA12) resetkor címet választ, utána felhúzás nélküli bemenet; EXTI-t jelenleg nem használ. Az nRF24L01 SPI2-n induláskor inicializálódik, és a CONFIG/RF_CH regiszterek visszaolvasásával ellenőrzi a kommunikációt.
@@ -63,6 +63,8 @@ Nem titkolt célom a saját szorakoztatásom mellett a megváltozott világ (202
 ## Szenzorok megjelenítése
 
 Az AM2320 belső hőmérsékletét és páratartalmát induláskor és percenként olvassa a program. Az nRF-en beérkezett legutóbbi külső hőmérséklet, páratartalom és akkufeszültség a következő percfrissítéskor jelenik meg. Az SPI2 órajele 6 MHz, az nRF24L01 10 MHz-es SPI-határértéke alatt. A csomag 0–1. bájtja a páratartalom tizedei, 2–3. bájtja az előjeles abszolút értékű hőmérséklet tizedei, a 6. bájt a feszültség egész része, a 7–8. bájt a századrésze; a több bájtos értékek nagyobb helyiértékű bájtja van elöl. A 4–5. bájtok ellenőrzése még nincs megvalósítva.
+
+Az nRF-adatcsomag fogadását és a kijelző frissítését a projektgazda hardveren sikeresen ellenőrizte.
 
 A nyolc DS18B20 olvasása elő van készítve, de nincs bekapcsolva: a `main.c` fájlban a `DS18B20_ENABLED_MASK` bitjei külön engedélyezik az 1–8. szenzort (például `0x01U` csak az elsőt). Az egyvezetékes busz időzítését és a bekötést fizikai eszközön ellenőrizni kell. Az érvénytelen vagy hiányzó adatok helyén `--` jelenik meg. A kilencedik, rádiós gépészkamrai érzékelő csomagformátuma még nem ismert, ezért ott is `--` látható.
 
