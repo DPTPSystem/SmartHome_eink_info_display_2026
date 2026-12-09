@@ -250,6 +250,19 @@ bool NRF24_Init(void)
 	return true;
 }
 
+bool NRF24_Listen(void)
+{
+	CE_Disable();
+	nrf24_WriteReg(CONFIG, 0x3B);
+	if (nrf24_ReadReg(CONFIG) != 0x3B)
+	{
+		return false;
+	}
+	CE_Enable();
+	HAL_Delay(1U);
+	return true;
+}
+
 
 // set up the Tx mode
 
@@ -288,12 +301,10 @@ uint8_t NRF24_Transmit (uint8_t *data)
 	CE_Disable();
 
 	//clear previous ints
-	nrf24_WriteReg(STATUS, 0x7E);
+	nrf24_WriteReg(STATUS, 0x30);
 
 	//PWR_UP = 1, PTX = enabled
 	nrf24_WriteReg(CONFIG, 0x3A); // 0 011 1010
-
-	CE_Enable();
 
 	//clear TX fifo
 	//the data sheet says that this is supposed to come up 0 after POR, but that doesn't seem to be the case
@@ -311,8 +322,6 @@ uint8_t NRF24_Transmit (uint8_t *data)
 		return 0;
 	}
 
-	HAL_Delay(1);
-
 	// send the payload
 	if (HAL_SPI_Transmit(NRF24_SPI, data, RF_PAYLOAD, 1000) != HAL_OK)
 	{
@@ -323,6 +332,9 @@ uint8_t NRF24_Transmit (uint8_t *data)
 
 	// Unselect the device
 	CS_UnSelect();
+
+	CE_Enable();
+	HAL_Delay(1U);
 
 	uint32_t start = HAL_GetTick();
 	do

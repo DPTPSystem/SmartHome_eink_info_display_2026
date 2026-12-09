@@ -55,9 +55,14 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+/* DS18B20 padloszenzorok */
 #ifndef DS18B20_ENABLED_MASK
 #define DS18B20_ENABLED_MASK 0x00U
 #endif
+
+/* nRF24L01 nyugtazas */
+#define NRF_ACK_INTERVAL_MS 100U
+#define NRF_ACK_WINDOW_MS 1800U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -74,10 +79,11 @@ SPI_HandleTypeDef hspi1;
 SPI_HandleTypeDef hspi2;
 
 /* USER CODE BEGIN PV */
+/* E-papir kijelzo es GT911 erintopanel */
 static EPD_UC8179 epd_display;
 static GT911_Device touch_panel;
 
-// nRF24L01 valtozok
+/* nRF24L01 kulso allomas */
 uint8_t RxData[RF_PAYLOAD];
 uint8_t TxData[RF_PAYLOAD];
 
@@ -104,19 +110,6 @@ uint8_t BLowHum = 99, BHighHum = 0;		// Belso
 uint8_t SaveFlag = 1;
 uint8_t StatRefressh = 1;
 
-uint8_t	Para_eg = 0;
-uint8_t	Para_tort = 0;
-uint8_t	Fok_eg = 0;
-uint8_t	Fok_tort = 0;
-
-uint16_t AM2322CRC = 0;
-uint16_t seged = 0;
-uint8_t volt = 0;
-uint16_t volt_tized = 0;
-uint16_t z = 0;
-uint16_t DataCRCChecked = 0;
-uint8_t Negativ	= 0;
-
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -132,6 +125,7 @@ static void MX_SPI2_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+/* RTC naptar megoerzese az orajelforras valtasa elott */
 static bool is_valid_rtc_calendar(const RTC_TimeTypeDef *time,
                                   const RTC_DateTypeDef *date)
 {
@@ -162,6 +156,7 @@ static bool capture_existing_rtc(RTC_TimeTypeDef *time, RTC_DateTypeDef *date)
   return is_valid_rtc_calendar(time, date);
 }
 
+/* nRF24L01 kulso allomas adatainak dekodolasa */
 static bool decode_outdoor_packet(const uint8_t *data, float *temperature,
                                   float *humidity, float *voltage)
 {
@@ -184,6 +179,7 @@ static bool decode_outdoor_packet(const uint8_t *data, float *temperature,
   return true;
 }
 
+/* DS18B20 padloszenzorok */
 #if DS18B20_ENABLED_MASK != 0
 static void update_floor_sensors(void)
 {
@@ -193,6 +189,8 @@ static void update_floor_sensors(void)
     uint16_t pin;
   } sensors[] =
   {
+    // Padlo alatt, konyha, ebedlo, nappali, kanape, eloszoba, szoba, furdoszoba.
+    // A kilencedik, gepeszkamrai ertek nRF-en erkezik majd.
     {ds18b20_1_GPIO_Port, ds18b20_1_Pin},
     {ds18b20_2_GPIO_Port, ds18b20_2_Pin},
     {ds18b20_3_GPIO_Port, ds18b20_3_Pin},
@@ -244,7 +242,10 @@ static void update_floor_sensors(void)
 int main(void)
 {
   /* USER CODE BEGIN 1 */
+  /* E-papir kijelzo */
   EPD_UC8179_Port epd_port;
+
+  /* RTC es idozites */
   RTC_TimeTypeDef previous_rtc_time = {0};
   RTC_DateTypeDef previous_rtc_date = {0};
   RTC_TimeTypeDef measurement_time = {0};
@@ -253,16 +254,20 @@ int main(void)
   uint32_t last_rtc_poll;
   uint32_t last_touch_poll;
   uint32_t last_led_toggle;
+
+  /* nRF24L01 nyugtazas */
+  uint32_t last_nrf_receive = 0U;
+  uint32_t last_nrf_ack = 0U;
+  bool nrf_ack_pending = false;
+
+  /* GT911 erintopanel */
   GT911_TouchPoint touch_points[GT911_MAX_TOUCHES];
   uint8_t touch_point_count;
   bool touch_frame_ready;
 
+  /* AM2320 belso szenzor */
   float Temperature = 0.0, Humidity = 0.0;
-	Am2320_HandleTypeDef Am2320_;
-
-  // Statisztika adatok
-	uint8_t SEgesz = 0;
-	uint8_t STort = 0;
+  Am2320_HandleTypeDef Am2320_;
 
   /* USER CODE END 1 */
 
@@ -290,6 +295,7 @@ int main(void)
   MX_I2C1_Init();
   MX_SPI2_Init();
   /* USER CODE BEGIN 2 */
+  /* GT911 erintopanel */
   if (GT911_Init(&touch_panel,
                  &hi2c1,
                  RST_GPIO_Port,
@@ -300,23 +306,22 @@ int main(void)
     Error_Handler();
   }
 
+  /* AM2320 belso szenzor */
   Am2320_ = am2320_Init(&hi2c1, 0x5C << 1);
 
-  /**
-   * Sajnos az STM32F072 memoriajabol kifutottam, ezert az adatok menteset redukalom 1 hetre vagy is 7 napra, osszesen 63 byte-ra.
-   * Lehet egy optimalizalassal meg bele ferne az a 2kbyte-adat, de egyelore nem fogglakozom vele tovabb.
-   */
-  // Lekerdezzek, hol tartunk.
+  /* Heti statisztika: legfeljebb 7 nap, 63 bajt */
   if(FlashRead(FlashAddr) != 0xFFFF)
   {
     FlashReadDatas(LastWeekData);
   }
 
+  /* nRF24L01 kulso allomas */
   if (!NRF24_Init())
   {
     Error_Handler();
   }
 
+  /* RTC naptar visszaallitasa */
   if (restore_rtc_calendar)
   {
     if (HAL_RTC_SetTime(&hrtc, &previous_rtc_time, RTC_FORMAT_BIN) != HAL_OK)
@@ -329,13 +334,14 @@ int main(void)
     }
   }
 
+  /* E-papir kijelzo */
   epd_port = EPD_UC8179_STM32F0_GetPort();
   if (EPD_UC8179_Init(&epd_display, &epd_port) != EPD_UC8179_OK)
   {
     Error_Handler();
   }
 
-  // Elso lekerdezese a belso homersekletnek es paratartalomnak
+  /* AM2320 belso szenzor es statisztika */
   // A nem elerheto vagy hibas szenzor helyen -- jelenik meg.
   bool indoor_valid =
       am2320_GetTemperatureAndHumidity(&Am2320_, &Temperature, &Humidity) == 0U;
@@ -345,6 +351,7 @@ int main(void)
     BLowTemp = BHighTemp = (uint8_t)Temperature;	// Belso
     BLowHum = BHighHum = (uint8_t)Humidity;
   }
+  /* DS18B20 padloszenzorok */
 #if DS18B20_ENABLED_MASK != 0
   update_floor_sensors();
 #endif
@@ -408,45 +415,46 @@ int main(void)
   {
     uint32_t now = HAL_GetTick();
 
-    if(!HAL_GPIO_ReadPin(GOMB_GPIO_Port, GOMB_Pin))
-		{
-			while(!HAL_GPIO_ReadPin(GOMB_GPIO_Port, GOMB_Pin));
-			// Gomb felengedese utan johet a tovabbi feldolgozas
-		}
+    /* Nyomogomb */
+    if (!HAL_GPIO_ReadPin(GOMB_GPIO_Port, GOMB_Pin))
+    {
+      while (!HAL_GPIO_ReadPin(GOMB_GPIO_Port, GOMB_Pin));
+    }
 
-	  // Jott kulso allomastol adat (nRF24L01+)
-	  if(!HAL_GPIO_ReadPin(nRF_IRQ_GPIO_Port, nRF_IRQ_Pin))
-	  {
-      // itt olvassuk ki az nRF24L01+ modultol erkezo adatokat
-      HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+    /* nRF24L01 adatvetel es nyugtazas */
+    if (!HAL_GPIO_ReadPin(nRF_IRQ_GPIO_Port, nRF_IRQ_Pin))
+    {
       if (!NRF24_Receive(RxData))
       {
         Error_Handler();
       }
-      HAL_Delay(100);
-      RadioReset();
-      if (!NRF24_Init())
+      NewnRFData = 1U;
+      SaveFlag = 1U;
+      last_nrf_receive = HAL_GetTick();
+      if (!nrf_ack_pending)
       {
-        Error_Handler();
+        last_nrf_ack = last_nrf_receive - NRF_ACK_INTERVAL_MS;
+        nrf_ack_pending = true;
       }
-      HAL_Delay(100);
-      TxData[0] = 1;
-      if (!NRF24_Transmit(TxData))
-      {
-        Error_Handler();
-      }
-      HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
-      HAL_Delay(100);
-      RadioReset();
-      if (!NRF24_Init())
-      {
-        Error_Handler();
-      }
-      NewnRFData=1;
-      SaveFlag=1;		// Ujfelkor torteno mentes engedelyezese
-
     }
 
+    // A kulso egyseg csak a ket adas es a varakozasok utan figyeli a nyugtat.
+    now = HAL_GetTick();
+    if (nrf_ack_pending && ((now - last_nrf_receive) >= NRF_ACK_WINDOW_MS))
+    {
+      nrf_ack_pending = false;
+    }
+    if (nrf_ack_pending && ((now - last_nrf_ack) >= NRF_ACK_INTERVAL_MS))
+    {
+      TxData[0] = 1U;
+      if (!NRF24_Transmit(TxData) || !NRF24_Listen())
+      {
+        Error_Handler();
+      }
+      last_nrf_ack = HAL_GetTick();
+    }
+
+    /* GT911 erintopanel */
     if ((now - last_touch_poll) >= 20U)
     {
       last_touch_poll = now;
@@ -459,11 +467,12 @@ int main(void)
       }
       if (touch_frame_ready &&
           (AppUI_ProcessTouchFrame(touch_point_count,
-                               touch_points) != EPD_UC8179_OK))
+                                   touch_points) != EPD_UC8179_OK))
       {
         Error_Handler();
       }
     }
+    /* RTC, szenzorok es kijelzo frissitese */
     if ((now - last_rtc_poll) >= 1000U)
     {
       RTC_TimeTypeDef current_time = {0};
@@ -482,12 +491,17 @@ int main(void)
       {
         measurement_time = current_time;
         measurement_date = current_date;
+        /* AM2320 belso szenzor */
         indoor_valid =
             am2320_GetTemperatureAndHumidity(&Am2320_, &Temperature, &Humidity) == 0U;
         AppUI_SetIndoor(indoor_valid, Temperature, Humidity);
+
+        /* DS18B20 padloszenzorok */
 #if DS18B20_ENABLED_MASK != 0
         update_floor_sensors();
 #endif
+
+        /* nRF24L01 kulso meres */
         if (NewnRFData != 0U)
         {
           float outdoor_temperature = 0.0f;
@@ -505,6 +519,7 @@ int main(void)
         Error_Handler();
       }
     }
+    /* Allapotjelzo LED */
     if ((now - last_led_toggle) >= 200U)
     {
       last_led_toggle = now;

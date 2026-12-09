@@ -22,6 +22,7 @@
 
 void RadioReset(void);
 bool NRF24_Init(void);
+bool NRF24_Listen(void);
 
 void NRF24_TxMode (uint8_t *Address, uint8_t channel);
 uint8_t NRF24_Transmit (uint8_t *data);
