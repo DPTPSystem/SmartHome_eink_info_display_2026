@@ -16,3 +16,6 @@ Az adatok számolásához minimum 1 napi adatállomány szükséges, amely minim
 Továbbá szükséges lehet 1 heti és 1 havi adattárolás, amely a finomhangolás érdekében elengedhetettlen.
 Ha megoldható későbbiekben érdemes lenne 1 fűtési szezont folyamatosan tárolni, 
 így a következő szezonnál már az előzőekben elmentett adatok lennének a kiindulú adatok. 
+
+## 2. Vett adatok alapján készítsünk egy látványos hőmérsékleti és páratartalom grafikont
+Adatok egy megadott területen alkotnak egy pont vagy vonal diagrammot, hőmérséklet és pára tartalom adatait felhasználva,
