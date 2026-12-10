@@ -3,32 +3,27 @@
 
 #include "main.h"
 
-/*Flash Base address
-0x8000000
-0x8004000
-0x8008000
-0x800C000
-0x8010000
-0x8014000
-0x8018000
-0x801C000*/
-#define FlashAddr	0x801F800						// 2Kbyte (127. page)
-// Maximum			0x0800
-/**************************************************
- * Flash memoria terkep
- * Sajat adatok
- * FlashAddr	= hanyadika	( 2 byte )
- * FlashAddr+2	= legmagasabb ho, legalacsonyabb ho (kulso) ( 2 byte )
- * FlashAddr+4	= legmagasabb Para, legalacsonyabb Para (kulso) ( 2 byte )
- * FlashAddr+6	= legmagasabb ho, legalacsonyabb ho (belso) ( 2 byte )
- * FlashAddr+8	= legmagasabb Para, legalacsonyabb Para (belso) ( 2 byte )
- * ...stb
+/* Utolso 2 KB-os lap: 0x0801F800-0x0801FFFF (63. lap, 0-tol szamolva). */
+#define FlashAddr 0x0801F800U
+#define FLASH_DATA_DAYS 7U
+#define FLASH_DATA_VALUES_PER_DAY 9U
+
+/*
+ * Egy nap 10 bajt, a kovetkezo nap a FlashAddr+10 cimen kezdodik:
+ * +0: datum napja (2 bajt)
+ * +2: kulso legmagasabb, legalacsonyabb homerseklet (1-1 bajt)
+ * +4: kulso legmagasabb, legalacsonyabb paratartalom (1-1 bajt)
+ * +6: belso legmagasabb, legalacsonyabb homerseklet (1-1 bajt)
+ * +8: belso legmagasabb, legalacsonyabb paratartalom (1-1 bajt)
+ * A parok elso erteke a 16 bites szo felso bajtja.
+ * A het nap 70 bajtot foglal; torolt datum (0xFFFF) ures napot jelol.
  */
 
-void FlashWrite(uint32_t Addr, uint32_t Data);
+/* Iras elott a celteruletnek toroltnek kell lennie; a torles az egesz lapot erinti. */
+HAL_StatusTypeDef FlashWrite(uint32_t Addr, uint16_t Data);
 uint16_t FlashRead(uint32_t Addr);
-void FlashErase(void);
-void FlashReadDatas(uint8_t adat[][9]);
-void FlashWriteDatas(uint8_t adat[][9]);
+HAL_StatusTypeDef FlashErase(void);
+void FlashReadDatas(uint8_t adat[][FLASH_DATA_VALUES_PER_DAY]);
+HAL_StatusTypeDef FlashWriteDatas(uint8_t adat[][FLASH_DATA_VALUES_PER_DAY]);
 
 #endif

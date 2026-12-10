@@ -106,3 +106,9 @@ Ez az oldal a projekt fejlesztéséről folytatott beszélgetés és a kapcsoló
 52. A bal oldali hibamező az összes aktív perifériahibát egymás alatt mutatja; hibamentes állapotban `NINCS HIBA` látható. Ötnél több aktív hiba esetén kisebb betűméretet használ. Az állapotváltozások frissítik a listát, a megszűnt hibák eltűnnek.
 53. Az nRF és a GT911 sikertelen inicializálása nem állítja le a főprogramot, hanem 5 másodpercenként újrapróbálkozik. Az adás-, vétel-, érintésolvasási és szenzorhibák állapota a következő megfelelő művelet eredménye alapján frissül.
 54. A Debug build sikeres: 100 580 B text, 32 B data és 4 944 B BSS. Az emulátoros teszt ellenőrizte a hibalistát, a betűméretváltást és a részleges frissítést. A projektgazda megerősítette, hogy a hibajelzés hardveren működik.
+
+## Utolsó Flash-lap és heti adatok — 2026-12-10
+
+55. Az STM32F072CB utolsó, 2 KB-os Flash-lapja a `0x0801F800–0x0801FFFF` címtartomány. A linker a firmware-t 126 KB-ra korlátozza, így a lap nem foglalható el programkóddal.
+56. A heti adatok változatlan elrendezésben, naponként 10 bájton tárolhatók. Javítva lett a beltéri értékek felső bájtjának visszaolvasása; az írás és törlés a HAL hibáit visszaadja. Írás előtt törölt terület szükséges; a törlés az egész adatlapot érinti. Az automatikus mentés még nincs bekötve.
+57. A Debug build sikeres: 100 484 B text, 32 B data és 4 944 B BSS. Emulátoros próbán sikerült a hét nap adatainak visszaolvasása és a hibás műveletek jelzése; a linker elutasította az adatlapra túlnyúló próbaprogramot. Fizikai Flash-írási teszt nem történt.

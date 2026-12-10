@@ -8,7 +8,7 @@
 * email:		don_peter[kukac]freemail[pont]hu
 * device:		Special adapter and develop device
 * platform:		STM32CubeMX 6.4, STM32CubeIDE 1.14.1, C Code
-* mcu:		STM32F072CBT6, ARM Cortex-M0, 48 MHz, 16 KB SRAM, 128 KB Flash (a linker-script 128 KB-ra konfigurálva)
+* mcu:		STM32F072CBT6, ARM Cortex-M0, 48 MHz, 16 KB SRAM, 128 KB Flash (126 KB firmware, 2 KB adatok)
 * AI-assisted development: GitHub Copilot (Copilot SDK in VS Code)
 * AI model:		GPT-6 Luna via Copilot Fusion (may vary by session; SDK release version not exposed)
 
@@ -52,12 +52,12 @@ Nem titkolt célom a saját szorakoztatásom mellett a megváltozott világ (202
 
 *Utolsó frissítés: 2026-12-09 · Fejlesztési ág: `nrf-tx-rx`*
 
-- **Hardver:** STM32F072CBT6, 16 KB SRAM, 128 KB Flash; a linker-script a teljes 128 KB-ot engedélyezi.
+- **Hardver:** STM32F072CBT6, 16 KB SRAM, 128 KB Flash; a linker-script 126 KB-ot engedélyez a firmware-nek, az utolsó 2 KB-os lap adatoknak van fenntartva.
 - **Periféria és érintés:** a CubeMX-ben az I2C1 (PB6/PB7) és az SPI2 (PB10/PB14/PB15) konfigurálva van. A GT911 külön drivere I2C-n, 20 ms-os lekérdezéssel olvassa az érintéseket. Az első lap jobb alsó óragombja megnyitja az óra/dátum beállító lapot; annak alsó gombja menti a változtatásokat és visszatér. A nagy `HH:MM` és numerikus `YYYY-MM-DD` mezők fölötti/alatti érintések növelik/csökkentik a megfelelő óra-, perc-, év-, hónap- vagy napértéket. A változások csak visszatéréskor kerülnek az RTC-be. A második lap egyszínű háttérrel készül, külön teljes képernyős bitmap nélkül. Az INT (PA12) resetkor címet választ, utána felhúzás nélküli bemenet; EXTI-t jelenleg nem használ. Az nRF24L01 SPI2-n induláskor inicializálódik, és a CONFIG/RF_CH regiszterek visszaolvasásával ellenőrzi a kommunikációt.
 - **Kijelző:** a UC8179 driver szöveget és 1 bites bitmapet rajzol. A képkocka 100 bájtos sorbufferrel készül, teljes framebuffer nélkül.
 - **Háttér, frissítés és RTC:** az első lap 800×480-as, 1 bites háttérképe Flash-ben van; a változó mezők fix szélességgel, részleges frissítéssel frissíthetők. Az RTC 32,768 kHz-es LSE kvarcról jár; az óra `HH:MM` formában percenként, a dátum napváltáskor frissül. Az első LSI→LSE átállás megőrzi a korábbi RTC-naptárat. A CubeMX által generált induláskori dátum- és időbeállítás ki lett kapcsolva, hogy ne írja felül az RTC értékeit. A polaritást és a részleges frissítést a projektgazda hardveren ellenőrizte.
 - **Mért idők:** a korábbi tesztben első indulás kb. **3,93 s**, részleges frissítés kb. **520 ms**.
-- **Memória:** az egyetlen háttérkép 48 000 B; a legutóbbi build 90 156 B Flash-t (90 128 B text + 28 B data) és 4 052 B BSS-t használ. A 128 KiB Flash-ből 40 916 B áll rendelkezésre.
+- **Memória:** az egyetlen háttérkép 48 000 B; a legutóbbi build 100 516 B Flash-t (100 484 B text + 32 B data) és 4 944 B BSS-t használ. A firmware 126 KiB-os keretében 28 508 B marad.
 - **Hátravan:** a beállító oldal hardveres próbája, a szenzorok és drivereik integrálása, valamint a további oldalak.
 
 ## Szenzorok megjelenítése
@@ -71,6 +71,12 @@ A kezdőlap érintőgombjai a jobb alsó sarokban vannak: az első az óra/dátu
 A bal oldali hibamező az összes aktív perifériahibát egymás alatt, hiba nélkül a `NINCS HIBA` feliratot mutatja. Ötnél több hibánál kisebb betűméretet használ. Az nRF és a GT911 hibája nem állítja le a főprogramot: az inicializálásuk 5 másodpercenként ismétlődik. Az adás-, vétel- és érintésolvasási hibák a következő sikeres megfelelő műveletkor törlődnek. Az AM2320 és az engedélyezett DS18B20 érzékelők állapota a következő méréskor frissül. Az RTC, a kijelző vagy a vezérlő alapvető perifériáinak hibájánál továbbra is a LED-es hibajelzés lép működésbe.
 
 A nyolc DS18B20 olvasása elő van készítve, de nincs bekapcsolva: a `main.c` fájlban a `DS18B20_ENABLED_MASK` bitjei külön engedélyezik az 1–8. szenzort (például `0x01U` csak az elsőt). Az egyvezetékes busz időzítését és a bekötést fizikai eszközön ellenőrizni kell. Az érvénytelen vagy hiányzó adatok helyén `--` jelenik meg. A kilencedik, rádiós gépészkamrai érzékelő csomagformátuma még nem ismert, ezért ott is `--` látható.
+
+## Flash-adattárolás
+
+Az utolsó lap címe `0x0801F800–0x0801FFFF`. A heti statisztika hét, egyenként 10 bájtos rekordot foglal; az elrendezést a `flash.h` írja le. Induláskor a program beolvassa a mentett adatokat, az automatikus statisztikamentés még nincs bekötve.
+
+A `FlashWriteDatas` csak előzőleg törölt célterületre ír. A `FlashErase` a **teljes** utolsó lapot törli, így a később ugyanitt tárolt további adatokat is; szükség esetén ezeket előbb meg kell őrizni és vissza kell írni. Az írás és a törlés `HAL_StatusTypeDef` eredményét ellenőrizni kell. A mentés nem áramszünetálló tranzakció. Firmware-programozáskor a teljes Flash-törlés szintén törölheti ezt a lapot.
 
 ## Fordítás és hibakeresés VS Code-ban
 

@@ -6,140 +6,141 @@
  */
 
 #include "flash.h"
+#include <stdbool.h>
 
-//void FlashErase(void)
-//{
-//	HAL_FLASH_Unlock();
-//	FLASH_PageErase(FlashAddr);
-//	HAL_FLASH_Lock();
-//}
+#define FLASH_DAY_WORDS 5U
+#define FLASH_DAY_BYTES (FLASH_DAY_WORDS * sizeof(uint16_t))
 
-void FlashErase(void)
+_Static_assert(FLASH_PAGE_SIZE == 0x800U, "Unexpected flash page size");
+_Static_assert(FlashAddr == FLASH_BANK1_END + 1U - FLASH_PAGE_SIZE,
+               "Data address must be the last flash page");
+_Static_assert(FLASH_DATA_DAYS * FLASH_DAY_BYTES <= FLASH_PAGE_SIZE,
+               "Weekly data does not fit in the flash page");
+
+static bool flash_address_valid(uint32_t address)
 {
-    FLASH_EraseInitTypeDef EraseInit;
-    uint32_t PageError = 0;
-
-    HAL_FLASH_Unlock();
-
-    EraseInit.TypeErase = FLASH_TYPEERASE_PAGES;
-    EraseInit.PageAddress = FlashAddr;
-    EraseInit.NbPages = 1;
-
-    HAL_StatusTypeDef status =
-        HAL_FLASHEx_Erase(&EraseInit, &PageError);
-
-    HAL_FLASH_Lock();
+  return (address >= FlashAddr) && (address <= FLASH_BANK1_END - 1U) &&
+         ((address & 1U) == 0U);
 }
 
-void FlashWrite(uint32_t Addr, uint32_t Data)
+HAL_StatusTypeDef FlashErase(void)
 {
-	HAL_FLASH_Unlock();
-	HAL_FLASH_Program(FLASH_TYPEPROGRAM_HALFWORD, Addr, Data);
-	HAL_FLASH_Lock();
+  FLASH_EraseInitTypeDef erase = {0};
+  uint32_t page_error = 0U;
+  HAL_StatusTypeDef status = HAL_FLASH_Unlock();
+  HAL_StatusTypeDef lock_status;
+
+  if (status != HAL_OK)
+  {
+    return status;
+  }
+  erase.TypeErase = FLASH_TYPEERASE_PAGES;
+  erase.PageAddress = FlashAddr;
+  erase.NbPages = 1U;
+  status = HAL_FLASHEx_Erase(&erase, &page_error);
+  lock_status = HAL_FLASH_Lock();
+  return (status == HAL_OK) ? lock_status : status;
+}
+
+HAL_StatusTypeDef FlashWrite(uint32_t Addr, uint16_t Data)
+{
+  HAL_StatusTypeDef status;
+  HAL_StatusTypeDef lock_status;
+
+  if (!flash_address_valid(Addr) || (FlashRead(Addr) != 0xFFFFU))
+  {
+    return HAL_ERROR;
+  }
+  if (Data == 0xFFFFU)
+  {
+    return HAL_OK;
+  }
+  status = HAL_FLASH_Unlock();
+  if (status != HAL_OK)
+  {
+    return status;
+  }
+  status = HAL_FLASH_Program(FLASH_TYPEPROGRAM_HALFWORD, Addr, Data);
+  lock_status = HAL_FLASH_Lock();
+  return (status == HAL_OK) ? lock_status : status;
 }
 
 uint16_t FlashRead(uint32_t Addr)
 {
-	uint16_t Data = 0;
-	Data = *(uint16_t *)Addr;
-	return Data;
+  if (!flash_address_valid(Addr))
+  {
+    Error_Handler();
+    return 0U;
+  }
+  return *(const volatile uint16_t *)Addr;
 }
 
-void FlashReadDatas(uint8_t adat[][9])
+void FlashReadDatas(uint8_t adat[][FLASH_DATA_VALUES_PER_DAY])
 {
-	uint16_t CDS[35] = {0};
-	uint16_t FlashTemp = 0;
+  if (adat == NULL)
+  {
+    Error_Handler();
+    return;
+  }
 
-	for(int i=0; i<35; i++)
-	{
-		CDS[i] = FlashRead(FlashAddr+(i*2));
-		if(CDS[i]==0xFFFF)
-			CDS[i] = 0;
-	}
-	// Be kell tolteni a 7 napot, vagy amiennyit talal a rendszer
-	for(int i=0; i<7; i++)
-	{
-		adat[i][0] = (uint8_t)CDS[(i*5)];
+  for (uint32_t day = 0U; day < FLASH_DATA_DAYS; day++)
+  {
+    uint32_t address = FlashAddr + day * FLASH_DAY_BYTES;
+    uint16_t date = FlashRead(address);
 
-		// Kulso
-		FlashTemp = CDS[(i*5)+1];
-		adat[i][1] = (uint8_t)(FlashTemp>>8);
-		adat[i][2] = (uint8_t)FlashTemp;
-		FlashTemp = CDS[(i*5)+2];
-		adat[i][3] = (uint8_t)(FlashTemp>>8);
-		adat[i][4] = (uint8_t)FlashTemp;
+    if (date == 0xFFFFU)
+    {
+      for (uint32_t index = 0U; index < FLASH_DATA_VALUES_PER_DAY; index++)
+      {
+        adat[day][index] = 0U;
+      }
+      continue;
+    }
 
-		// Belso
-		FlashTemp = CDS[(i*5)+3];
-		adat[i][5] = (uint8_t)FlashTemp>>8;
-		adat[i][6] = (uint8_t)FlashTemp;
-		FlashTemp = CDS[(i*5)+4];
-		adat[i][7] = (uint8_t)FlashTemp>>8;
-		adat[i][8] = (uint8_t)FlashTemp;
-	}
+    adat[day][0] = (uint8_t)date;
+    for (uint32_t pair = 0U; pair < FLASH_DAY_WORDS - 1U; pair++)
+    {
+      uint16_t value = FlashRead(address + (pair + 1U) * sizeof(uint16_t));
+      adat[day][pair * 2U + 1U] = (uint8_t)(value >> 8U);
+      adat[day][pair * 2U + 2U] = (uint8_t)value;
+    }
+  }
 }
 
-// STM32F072 Flash iras
-void FWrite(uint32_t Addr, uint16_t Data)
+HAL_StatusTypeDef FlashWriteDatas(uint8_t adat[][FLASH_DATA_VALUES_PER_DAY])
 {
-	HAL_FLASH_Unlock();
+  if (adat == NULL)
+  {
+    return HAL_ERROR;
+  }
 
-	// TTorleshez
-	//FLASH->CR |= FLASH_CR_PER; /* (1) */
-	//FLASH->AR = Addr; /* (127) */
-	//FLASH->CR |= FLASH_CR_STRT; /* (3) */
+  for (uint32_t offset = 0U; offset < FLASH_DATA_DAYS * FLASH_DAY_BYTES;
+       offset += sizeof(uint16_t))
+  {
+    if (FlashRead(FlashAddr + offset) != 0xFFFFU)
+    {
+      return HAL_ERROR;
+    }
+  }
 
-	while ((FLASH->SR & FLASH_SR_BSY) != 0) /* (4) */
-	{/* For robust implementation, add here time-out management */}
-
-	if ((FLASH->SR & FLASH_SR_EOP) != 0) /* (5) */
-	{
-		FLASH->SR |= FLASH_SR_EOP; /* (6)*/
-	}
-	else
-	{/* Manage the error cases */}
-
-	FLASH->CR &= ~FLASH_CR_PER; /* (7) */
-	HAL_FLASH_Program(TYPEPROGRAM_HALFWORD, Addr, Data);
-	HAL_FLASH_Lock();
+  for (uint32_t day = 0U; day < FLASH_DATA_DAYS; day++)
+  {
+    uint32_t address = FlashAddr + day * FLASH_DAY_BYTES;
+    HAL_StatusTypeDef status = FlashWrite(address, adat[day][0]);
+    if (status != HAL_OK)
+    {
+      return status;
+    }
+    for (uint32_t pair = 0U; pair < FLASH_DAY_WORDS - 1U; pair++)
+    {
+      uint16_t value = (uint16_t)((uint16_t)adat[day][pair * 2U + 1U] << 8U) |
+                       adat[day][pair * 2U + 2U];
+      status = FlashWrite(address + (pair + 1U) * sizeof(uint16_t), value);
+      if (status != HAL_OK)
+      {
+        return status;
+      }
+    }
+  }
+  return HAL_OK;
 }
-
-void FlashWriteDatas(uint8_t adat[][9])
-{
-	uint16_t CDS[35] = {0};
-	uint32_t Addr = 0;
-
-	for(int i=0; i<7; i++)
-	{
-		CDS[(i*5)] = (uint8_t)adat[i][0];
-
-		CDS[(i*5)+1] = (uint16_t)adat[i][1]<<8;
-		CDS[(i*5)+1] |= (uint8_t)adat[i][2];
-
-		CDS[(i*5)+2] = (uint16_t)adat[i][3]<<8;
-		CDS[(i*5)+2] |= (uint8_t)adat[i][4];
-
-		CDS[(i*5)+3] = (uint16_t)adat[i][5]<<8;
-		CDS[(i*5)+3] |= (uint8_t)adat[i][6];
-
-		CDS[(i*5)+4] = (uint16_t)adat[i][7]<<8;
-		CDS[(i*5)+4] |= (uint8_t)adat[i][8];
-	}
-
-	for(int i=0; i<7; i++)
-	{
-		FWrite(FlashAddr+Addr, CDS[(i*5)]);
-		Addr+=2;
-		FWrite(FlashAddr+Addr, CDS[(i*5)+1]);
-		Addr+=2;
-		FWrite(FlashAddr+Addr, CDS[(i*5)+2]);
-		Addr+=2;
-		FWrite(FlashAddr+Addr, CDS[(i*5)+3]);
-		Addr+=2;
-		FWrite(FlashAddr+Addr, CDS[(i*5)+4]);
-		Addr+=2;
-	}
-}
-
-
-

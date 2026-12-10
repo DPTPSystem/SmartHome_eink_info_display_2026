@@ -90,7 +90,7 @@ uint8_t TxData[RF_PAYLOAD];
 
 // Nap(datum), kulso legmagasabb ho, kulso legalacsonyabb ho, kulso lemgasabb para, kulso legalacsonyabb para
 // belso legmagasabb ho, belso legalacsonyabb ho, belso lemgasabb para, belso legalacsonyabb para
-uint8_t LastWeekData[7][9] = {0};
+uint8_t LastWeekData[FLASH_DATA_DAYS][FLASH_DATA_VALUES_PER_DAY] = {0};
 /*{	// 63byte
 		{27, 8, 5, 56, 62},
 		{21, 7, 2, 45, 80},

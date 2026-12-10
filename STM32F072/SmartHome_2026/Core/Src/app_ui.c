@@ -4,10 +4,10 @@
 
 /* Kezdolap: ora es datum */
 #define HOME_TIME_X             40U
-#define HOME_TIME_Y             8U
+#define HOME_TIME_Y             12U
 #define HOME_TIME_WIDTH         144U
 #define HOME_DATE_X             40U
-#define HOME_DATE_Y             50U
+#define HOME_DATE_Y             54U
 #define HOME_DATE_WIDTH         338U
 
 /* Kezdolap: belteri, kulteri es gepeszeti meresek */
@@ -30,8 +30,8 @@
 #define HOME_MEASUREMENT_WIDTH  60U
 
 /* Hibauzenet: a 8,180 - 194,265 teruleten */
-#define ERROR_TEXT_X            8U
-#define ERROR_TEXT_Y            180U
+#define ERROR_TEXT_X            10U
+#define ERROR_TEXT_Y            182U
 #define ERROR_TEXT_WIDTH        180U
 #define ERROR_LARGE_LINES       5U
 
