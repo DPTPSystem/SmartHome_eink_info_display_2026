@@ -5,7 +5,21 @@
 #include "gt911.h"
 #include "stm32f0xx_hal.h"
 
+typedef enum
+{
+  APP_UI_ERROR_NRF_INIT = 0,
+  APP_UI_ERROR_NRF_TX,
+  APP_UI_ERROR_NRF_RX,
+  APP_UI_ERROR_NRF_LISTEN,
+  APP_UI_ERROR_TOUCH_INIT,
+  APP_UI_ERROR_TOUCH_READ,
+  APP_UI_ERROR_AM2320,
+  APP_UI_ERROR_DS18B20,
+  APP_UI_ERROR_COUNT
+} AppUI_PeripheralError;
+
 EPD_UC8179_Status AppUI_Init(EPD_UC8179 *display, RTC_HandleTypeDef *rtc);
+void AppUI_SetPeripheralError(AppUI_PeripheralError error, bool active);
 void AppUI_SetIndoor(bool valid, float temperature, float humidity);
 void AppUI_SetOutdoor(bool valid, float temperature, float humidity, float voltage);
 EPD_UC8179_Status AppUI_SetFloor(uint8_t index, bool valid, float temperature);

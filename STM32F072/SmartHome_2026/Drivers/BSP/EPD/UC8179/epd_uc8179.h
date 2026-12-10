@@ -7,7 +7,7 @@
 #define EPD_UC8179_WIDTH 800U
 #define EPD_UC8179_HEIGHT 480U
 /* Fixed-size staging keeps frame composition within the F072 SRAM budget. */
-#define EPD_UC8179_MAX_FRAME_ITEMS 24U
+#define EPD_UC8179_MAX_FRAME_ITEMS 32U
 #define EPD_UC8179_MAX_TEXT_BYTES 64U
 
 typedef enum

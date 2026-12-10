@@ -63,6 +63,7 @@
 /* nRF24L01 nyugtazas */
 #define NRF_ACK_INTERVAL_MS 100U
 #define NRF_ACK_WINDOW_MS 1800U
+#define PERIPHERAL_RETRY_MS 5000U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -201,6 +202,7 @@ static void update_floor_sensors(void)
     {ds18b20_8_GPIO_Port, ds18b20_8_Pin}
   };
   uint8_t started = 0U;
+  bool sensor_error = false;
 
   for (uint8_t index = 0U; index < 8U; index++)
   {
@@ -224,11 +226,16 @@ static void update_floor_sensors(void)
       bool valid = ((started & bit) != 0U) &&
                    DS18B20_ReadTemperature(sensors[index].port,
                                           sensors[index].pin, &temperature);
+      if (!valid)
+      {
+        sensor_error = true;
+      }
       if (AppUI_SetFloor(index, valid, temperature) != EPD_UC8179_OK)
       {
         Error_Handler();
       }
     }
+    AppUI_SetPeripheralError(APP_UI_ERROR_DS18B20, sensor_error);
   }
 }
 #endif
@@ -258,12 +265,16 @@ int main(void)
   /* nRF24L01 nyugtazas */
   uint32_t last_nrf_receive = 0U;
   uint32_t last_nrf_ack = 0U;
+  uint32_t last_nrf_retry;
   bool nrf_ack_pending = false;
+  bool nrf_ready;
 
   /* GT911 erintopanel */
   GT911_TouchPoint touch_points[GT911_MAX_TOUCHES];
   uint8_t touch_point_count;
   bool touch_frame_ready;
+  uint32_t last_touch_retry;
+  bool touch_ready;
 
   /* AM2320 belso szenzor */
   float Temperature = 0.0, Humidity = 0.0;
@@ -296,15 +307,14 @@ int main(void)
   MX_SPI2_Init();
   /* USER CODE BEGIN 2 */
   /* GT911 erintopanel */
-  if (GT911_Init(&touch_panel,
-                 &hi2c1,
-                 RST_GPIO_Port,
-                 RST_Pin,
-                 INT_GPIO_Port,
-                 INT_Pin) != GT911_OK)
-  {
-    Error_Handler();
-  }
+  touch_ready = (GT911_Init(&touch_panel,
+                            &hi2c1,
+                            RST_GPIO_Port,
+                            RST_Pin,
+                            INT_GPIO_Port,
+                            INT_Pin) == GT911_OK);
+  last_touch_retry = HAL_GetTick();
+  AppUI_SetPeripheralError(APP_UI_ERROR_TOUCH_INIT, !touch_ready);
 
   /* AM2320 belso szenzor */
   Am2320_ = am2320_Init(&hi2c1, 0x5C << 1);
@@ -316,10 +326,9 @@ int main(void)
   }
 
   /* nRF24L01 kulso allomas */
-  if (!NRF24_Init())
-  {
-    Error_Handler();
-  }
+  nrf_ready = NRF24_Init();
+  last_nrf_retry = HAL_GetTick();
+  AppUI_SetPeripheralError(APP_UI_ERROR_NRF_INIT, !nrf_ready);
 
   /* RTC naptar visszaallitasa */
   if (restore_rtc_calendar)
@@ -346,6 +355,7 @@ int main(void)
   bool indoor_valid =
       am2320_GetTemperatureAndHumidity(&Am2320_, &Temperature, &Humidity) == 0U;
   AppUI_SetIndoor(indoor_valid, Temperature, Humidity);
+  AppUI_SetPeripheralError(APP_UI_ERROR_AM2320, !indoor_valid);
   if (indoor_valid && (Temperature >= 0.0f))
   {
     BLowTemp = BHighTemp = (uint8_t)Temperature;	// Belso
@@ -421,20 +431,38 @@ int main(void)
       while (!HAL_GPIO_ReadPin(GOMB_GPIO_Port, GOMB_Pin));
     }
 
-    /* nRF24L01 adatvetel es nyugtazas */
-    if (!HAL_GPIO_ReadPin(nRF_IRQ_GPIO_Port, nRF_IRQ_Pin))
+    /* nRF24L01 ujrainicializalas, adatvetel es nyugtazas */
+    if (!nrf_ready && ((now - last_nrf_retry) >= PERIPHERAL_RETRY_MS))
+    {
+      RadioReset();
+      nrf_ready = NRF24_Init();
+      last_nrf_retry = HAL_GetTick();
+      AppUI_SetPeripheralError(APP_UI_ERROR_NRF_INIT, !nrf_ready);
+      if (nrf_ready)
+      {
+        AppUI_SetPeripheralError(APP_UI_ERROR_NRF_LISTEN, false);
+      }
+    }
+    if (nrf_ready && !HAL_GPIO_ReadPin(nRF_IRQ_GPIO_Port, nRF_IRQ_Pin))
     {
       if (!NRF24_Receive(RxData))
       {
-        Error_Handler();
+        AppUI_SetPeripheralError(APP_UI_ERROR_NRF_RX, true);
+        nrf_ready = false;
+        nrf_ack_pending = false;
+        last_nrf_retry = HAL_GetTick();
       }
-      NewnRFData = 1U;
-      SaveFlag = 1U;
-      last_nrf_receive = HAL_GetTick();
-      if (!nrf_ack_pending)
+      else
       {
-        last_nrf_ack = last_nrf_receive - NRF_ACK_INTERVAL_MS;
-        nrf_ack_pending = true;
+        AppUI_SetPeripheralError(APP_UI_ERROR_NRF_RX, false);
+        NewnRFData = 1U;
+        SaveFlag = 1U;
+        last_nrf_receive = HAL_GetTick();
+        if (!nrf_ack_pending)
+        {
+          last_nrf_ack = last_nrf_receive - NRF_ACK_INTERVAL_MS;
+          nrf_ack_pending = true;
+        }
       }
     }
 
@@ -444,18 +472,37 @@ int main(void)
     {
       nrf_ack_pending = false;
     }
-    if (nrf_ack_pending && ((now - last_nrf_ack) >= NRF_ACK_INTERVAL_MS))
+    if (nrf_ready && nrf_ack_pending && ((now - last_nrf_ack) >= NRF_ACK_INTERVAL_MS))
     {
       TxData[0] = 1U;
-      if (!NRF24_Transmit(TxData) || !NRF24_Listen())
+      if (!NRF24_Transmit(TxData))
       {
-        Error_Handler();
+        AppUI_SetPeripheralError(APP_UI_ERROR_NRF_TX, true);
+        nrf_ready = false;
+      }
+      else
+      {
+        AppUI_SetPeripheralError(APP_UI_ERROR_NRF_TX, false);
+        nrf_ready = NRF24_Listen();
+        AppUI_SetPeripheralError(APP_UI_ERROR_NRF_LISTEN, !nrf_ready);
+      }
+      if (!nrf_ready)
+      {
+        nrf_ack_pending = false;
+        last_nrf_retry = HAL_GetTick();
       }
       last_nrf_ack = HAL_GetTick();
     }
 
     /* GT911 erintopanel */
-    if ((now - last_touch_poll) >= 20U)
+    if (!touch_ready && ((now - last_touch_retry) >= PERIPHERAL_RETRY_MS))
+    {
+      touch_ready = (GT911_Init(&touch_panel, &hi2c1, RST_GPIO_Port, RST_Pin,
+                                INT_GPIO_Port, INT_Pin) == GT911_OK);
+      last_touch_retry = HAL_GetTick();
+      AppUI_SetPeripheralError(APP_UI_ERROR_TOUCH_INIT, !touch_ready);
+    }
+    if (touch_ready && ((now - last_touch_poll) >= 20U))
     {
       last_touch_poll = now;
       if (GT911_ReadFrame(&touch_panel,
@@ -463,13 +510,23 @@ int main(void)
                           &touch_point_count,
                           touch_points) != GT911_OK)
       {
-        Error_Handler();
+        AppUI_SetPeripheralError(APP_UI_ERROR_TOUCH_READ, true);
+        touch_ready = false;
+        last_touch_retry = HAL_GetTick();
+        if (AppUI_ProcessTouchFrame(0U, touch_points) != EPD_UC8179_OK)
+        {
+          Error_Handler();
+        }
       }
-      if (touch_frame_ready &&
-          (AppUI_ProcessTouchFrame(touch_point_count,
-                                   touch_points) != EPD_UC8179_OK))
+      else
       {
-        Error_Handler();
+        AppUI_SetPeripheralError(APP_UI_ERROR_TOUCH_READ, false);
+        if (touch_frame_ready &&
+            (AppUI_ProcessTouchFrame(touch_point_count,
+                                     touch_points) != EPD_UC8179_OK))
+        {
+          Error_Handler();
+        }
       }
     }
     /* RTC, szenzorok es kijelzo frissitese */
@@ -495,6 +552,7 @@ int main(void)
         indoor_valid =
             am2320_GetTemperatureAndHumidity(&Am2320_, &Temperature, &Humidity) == 0U;
         AppUI_SetIndoor(indoor_valid, Temperature, Humidity);
+        AppUI_SetPeripheralError(APP_UI_ERROR_AM2320, !indoor_valid);
 
         /* DS18B20 padloszenzorok */
 #if DS18B20_ENABLED_MASK != 0

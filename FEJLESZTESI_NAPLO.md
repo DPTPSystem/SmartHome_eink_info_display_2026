@@ -98,3 +98,11 @@ Ez az oldal a projekt fejlesztéséről folytatott beszélgetés és a kapcsoló
 ## nRF-adatok fogadása — 2026-12-09
 
 49. A projektgazda hardveren ellenőrizte: az nRF-adatcsomag fogadása működik, és a frissítés megjelenik a kijelzőn.
+
+## Háttér, mezők és hibajelzés — 2026-12-10
+
+50. Javítva lett a háttérképet konvertáló Python-szkript indulási hibája; az új háttérképből újragenerálódott a firmware bitmapje. A felületi mezők és érintési területek koordinátái elnevezett definíciókba kerültek.
+51. A gépészeti hőmérséklet, páratartalom és akkumulátorfeszültség külön adatforrásra vár; addig `--` jelenik meg. Az első gomb az óra beállítását nyitja, a másodiknak még nincs funkciója.
+52. A bal oldali hibamező az összes aktív perifériahibát egymás alatt mutatja; hibamentes állapotban `NINCS HIBA` látható. Ötnél több aktív hiba esetén kisebb betűméretet használ. Az állapotváltozások frissítik a listát, a megszűnt hibák eltűnnek.
+53. Az nRF és a GT911 sikertelen inicializálása nem állítja le a főprogramot, hanem 5 másodpercenként újrapróbálkozik. Az adás-, vétel-, érintésolvasási és szenzorhibák állapota a következő megfelelő művelet eredménye alapján frissül.
+54. A Debug build sikeres: 100 580 B text, 32 B data és 4 944 B BSS. Az emulátoros teszt ellenőrizte a hibalistát, a betűméretváltást és a részleges frissítést. A projektgazda megerősítette, hogy a hibajelzés hardveren működik.

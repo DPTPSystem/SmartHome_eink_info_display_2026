@@ -2,9 +2,147 @@
 #include "app_ui.h"
 #include "bg800x480_1bit.h"
 
+/* Kezdolap: ora es datum */
+#define HOME_TIME_X             40U
+#define HOME_TIME_Y             8U
+#define HOME_TIME_WIDTH         144U
+#define HOME_DATE_X             40U
+#define HOME_DATE_Y             50U
+#define HOME_DATE_WIDTH         338U
+
+/* Kezdolap: belteri, kulteri es gepeszeti meresek */
+#define HOME_INDOOR_TEMP_X      110U
+#define HOME_INDOOR_TEMP_Y      100U
+#define HOME_INDOOR_HUM_X       110U
+#define HOME_INDOOR_HUM_Y       140U
+#define HOME_OUTDOOR_TEMP_X     320U
+#define HOME_OUTDOOR_TEMP_Y     100U
+#define HOME_OUTDOOR_HUM_X      320U
+#define HOME_OUTDOOR_HUM_Y      140U
+#define HOME_OUTDOOR_BATTERY_X  220U
+#define HOME_OUTDOOR_BATTERY_Y  140U
+#define HOME_ENGINE_TEMP_X      320U
+#define HOME_ENGINE_TEMP_Y      194U
+#define HOME_ENGINE_HUM_X       320U
+#define HOME_ENGINE_HUM_Y       240U
+#define HOME_ENGINE_BATTERY_X   220U
+#define HOME_ENGINE_BATTERY_Y   240U
+#define HOME_MEASUREMENT_WIDTH  60U
+
+/* Hibauzenet: a 8,180 - 194,265 teruleten */
+#define ERROR_TEXT_X            8U
+#define ERROR_TEXT_Y            180U
+#define ERROR_TEXT_WIDTH        180U
+#define ERROR_LARGE_LINES       5U
+
+/* Kezdolap: hoszivattyu tesztertekek */
+#define HOME_PUMP_LEFT_X        600U
+#define HOME_PUMP_RIGHT_X       670U
+#define HOME_PUMP_TOP_Y         250U
+#define HOME_PUMP_BOTTOM_Y      368U
+#define HOME_PUMP_FLOW_X        648U
+#define HOME_PUMP_FLOW_Y        310U
+#define HOME_PUMP_VALUE_WIDTH   60U
+#define HOME_PUMP_FLOW_WIDTH    30U
+
+/* Kezdolap: padloszenzorok */
+#define HOME_FLOOR_1_X          37U
+#define HOME_FLOOR_2_X          120U
+#define HOME_FLOOR_3_X          203U
+#define HOME_FLOOR_4_X          286U
+#define HOME_FLOOR_5_X          369U
+#define HOME_FLOOR_6_X          452U
+#define HOME_FLOOR_7_X          535U
+#define HOME_FLOOR_8_X          618U
+#define HOME_FLOOR_Y            444U
+#define HOME_FLOOR_WIDTH        60U
+
+/* Kezdolap: 1. gomb ora/datum, 2. gomb egyelore funkcio nelkul */
+#define HOME_CLOCK_BUTTON_X_MIN 674U
+#define HOME_CLOCK_BUTTON_X_MAX 730U
+#define HOME_CLOCK_BUTTON_Y_MIN 402U
+#define HOME_CLOCK_BUTTON_Y_MAX 464U
+#define HOME_BUTTON_2_X_MIN     733U
+#define HOME_BUTTON_2_X_MAX     789U
+#define HOME_BUTTON_2_Y_MIN     402U
+#define HOME_BUTTON_2_Y_MAX     464U
+
+/* Ora/datum beallito lap: mezok es feliratok */
+#define SETTINGS_TIME_X         205U
+#define SETTINGS_TIME_Y         130U
+#define SETTINGS_TIME_WIDTH     390U
+#define SETTINGS_DATE_X         220U
+#define SETTINGS_DATE_Y         328U
+#define SETTINGS_DATE_WIDTH     360U
+#define SETTINGS_TITLE_X        211U
+#define SETTINGS_TITLE_Y        18U
+#define SETTINGS_HOUR_LABEL_X   271U
+#define SETTINGS_MINUTE_LABEL_X 505U
+#define SETTINGS_YEAR_LABEL_X   283U
+#define SETTINGS_MONTH_LABEL_X  427U
+#define SETTINGS_DAY_LABEL_X    535U
+#define SETTINGS_TIME_PLUS_Y    70U
+#define SETTINGS_TIME_MINUS_Y   242U
+#define SETTINGS_DATE_PLUS_Y    294U
+#define SETTINGS_DATE_MINUS_Y   382U
+#define SETTINGS_SAVE_LABEL_X   660U
+#define SETTINGS_SAVE_LABEL_Y   444U
+#define SETTINGS_BACK_LABEL_X   760U
+#define SETTINGS_BACK_LABEL_Y   438U
+
+/* Ora/datum beallito lap: erintesi teruletek */
+#define SETTINGS_TIME_PLUS_Y_MIN   65U
+#define SETTINGS_TIME_PLUS_Y_MAX   120U
+#define SETTINGS_TIME_MINUS_Y_MIN  238U
+#define SETTINGS_TIME_MINUS_Y_MAX  280U
+#define SETTINGS_DATE_PLUS_Y_MIN   294U
+#define SETTINGS_DATE_PLUS_Y_MAX   322U
+#define SETTINGS_DATE_MINUS_Y_MIN  380U
+#define SETTINGS_DATE_MINUS_Y_MAX  414U
+#define SETTINGS_HOUR_X_MIN        205U
+#define SETTINGS_HOUR_X_MAX        361U
+#define SETTINGS_MINUTE_X_MIN      439U
+#define SETTINGS_MINUTE_X_MAX      595U
+#define SETTINGS_YEAR_X_MIN        220U
+#define SETTINGS_YEAR_X_MAX        364U
+#define SETTINGS_MONTH_X_MIN       400U
+#define SETTINGS_MONTH_X_MAX       472U
+#define SETTINGS_DAY_X_MIN         508U
+#define SETTINGS_DAY_X_MAX         580U
+#define SETTINGS_BACK_X_MIN        750U
+#define SETTINGS_BACK_X_MAX        799U
+#define SETTINGS_BACK_Y_MIN        430U
+#define SETTINGS_BACK_Y_MAX        479U
+
+/* Rovid, a hibamezobe kifero periferialis allapotuzenetek. */
+static const char status_ok[] = "NINCS HIBA";
+static const char error_nrf_init[] = "NRF INIT ERROR";
+static const char error_nrf_tx[] = "NRF TX ERROR";
+static const char error_nrf_rx[] = "NRF READ ERROR";
+static const char error_nrf_listen[] = "NRF RX MODE ERR";
+static const char error_touch_init[] = "TOUCH INIT ERR";
+static const char error_touch_read[] = "TOUCH READ ERR";
+static const char error_am2320[] = "AM2320 ERROR";
+static const char error_ds18b20[] = "DS18B20 ERROR";
+static const char *const error_texts[APP_UI_ERROR_COUNT] =
+{
+  [APP_UI_ERROR_NRF_INIT] = error_nrf_init,
+  [APP_UI_ERROR_NRF_TX] = error_nrf_tx,
+  [APP_UI_ERROR_NRF_RX] = error_nrf_rx,
+  [APP_UI_ERROR_NRF_LISTEN] = error_nrf_listen,
+  [APP_UI_ERROR_TOUCH_INIT] = error_touch_init,
+  [APP_UI_ERROR_TOUCH_READ] = error_touch_read,
+  [APP_UI_ERROR_AM2320] = error_am2320,
+  [APP_UI_ERROR_DS18B20] = error_ds18b20
+};
+_Static_assert(APP_UI_ERROR_COUNT * EPD_UC8179_TEXT_SIZE_8 <=
+               ERROR_LARGE_LINES * EPD_UC8179_TEXT_SIZE_16,
+               "Too many errors for the display area");
+
 static EPD_UC8179 *epd_display;
 static RTC_HandleTypeDef *ui_rtc;
-
+static bool active_errors[APP_UI_ERROR_COUNT];
+static bool error_dirty;
 
 static uint8_t displayed_hour;
 static uint8_t displayed_minute;
@@ -31,7 +169,11 @@ static struct
 } floor_measurements[8];
 static bool floor_dirty;
 static const uint16_t floor_x[] =
-    {37U, 120U, 203U, 286U, 369U, 452U, 535U, 618U, 702U};
+{
+  HOME_FLOOR_1_X, HOME_FLOOR_2_X, HOME_FLOOR_3_X,
+  HOME_FLOOR_4_X, HOME_FLOOR_5_X, HOME_FLOOR_6_X,
+  HOME_FLOOR_7_X, HOME_FLOOR_8_X
+};
 
 typedef enum
 {
@@ -173,11 +315,15 @@ static EPD_UC8179_Status draw_measurement_fields(void)
     uint8_t decimals;
   } fields[] =
   {
-    {120U, 160U, measurements.indoor_valid, measurements.indoor_temperature, 1U},
-    {120U, 196U, measurements.indoor_valid, measurements.indoor_humidity, 1U},
-    {310U, 160U, measurements.outdoor_valid, measurements.outdoor_temperature, 1U},
-    {310U, 196U, measurements.outdoor_valid, measurements.outdoor_humidity, 1U},
-    {220U, 204U, measurements.outdoor_valid, measurements.outdoor_voltage, 2U}
+    {HOME_INDOOR_TEMP_X, HOME_INDOOR_TEMP_Y, measurements.indoor_valid, measurements.indoor_temperature, 1U},
+    {HOME_INDOOR_HUM_X, HOME_INDOOR_HUM_Y, measurements.indoor_valid, measurements.indoor_humidity, 1U},
+    {HOME_OUTDOOR_TEMP_X, HOME_OUTDOOR_TEMP_Y, measurements.outdoor_valid, measurements.outdoor_temperature, 1U},
+    {HOME_OUTDOOR_HUM_X, HOME_OUTDOOR_HUM_Y, measurements.outdoor_valid, measurements.outdoor_humidity, 1U},
+    {HOME_OUTDOOR_BATTERY_X, HOME_OUTDOOR_BATTERY_Y, measurements.outdoor_valid, measurements.outdoor_voltage, 2U},
+    /* A gepeszeti meresek adatforrasa meg nincs bekotve. */
+    {HOME_ENGINE_TEMP_X, HOME_ENGINE_TEMP_Y, false, 0.0f, 1U},
+    {HOME_ENGINE_HUM_X, HOME_ENGINE_HUM_Y, false, 0.0f, 1U},
+    {HOME_ENGINE_BATTERY_X, HOME_ENGINE_BATTERY_Y, false, 0.0f, 2U}
   };
 
   for (uint8_t index = 0U; index < (uint8_t)(sizeof(fields) / sizeof(fields[0])); index++)
@@ -187,14 +333,14 @@ static EPD_UC8179_Status draw_measurement_fields(void)
     {
       status = EPD_UC8179_DrawFloatField(epd_display, fields[index].value,
                                         fields[index].decimals, fields[index].x,
-                                        fields[index].y, 60U,
+                                        fields[index].y, HOME_MEASUREMENT_WIDTH,
                                         EPD_UC8179_TEXT_SIZE_16,
                                         EPD_UC8179_COLOR_BLACK);
     }
     else
     {
       status = EPD_UC8179_DrawTextField(epd_display, "--", fields[index].x,
-                                       fields[index].y, 60U,
+                                       fields[index].y, HOME_MEASUREMENT_WIDTH,
                                        EPD_UC8179_TEXT_SIZE_16,
                                        EPD_UC8179_COLOR_BLACK);
     }
@@ -206,24 +352,23 @@ static EPD_UC8179_Status draw_measurement_fields(void)
   return EPD_UC8179_OK;
 }
 
-static EPD_UC8179_Status draw_floor_fields(bool include_remote)
+static EPD_UC8179_Status draw_floor_fields(void)
 {
-  uint8_t count = include_remote ? 9U : 8U;
-  for (uint8_t index = 0U; index < count; index++)
+  for (uint8_t index = 0U; index < 8U; index++)
   {
     EPD_UC8179_Status status;
-    if ((index < 8U) && floor_measurements[index].valid)
+    if (floor_measurements[index].valid)
     {
       status = EPD_UC8179_DrawFloatField(epd_display,
                                         floor_measurements[index].temperature,
-                                        1U, floor_x[index], 444U, 60U,
+                                        1U, floor_x[index], HOME_FLOOR_Y, HOME_FLOOR_WIDTH,
                                         EPD_UC8179_TEXT_SIZE_16,
                                         EPD_UC8179_COLOR_BLACK);
     }
     else
     {
       status = EPD_UC8179_DrawTextField(epd_display, "--", floor_x[index],
-                                       444U, 60U, EPD_UC8179_TEXT_SIZE_16,
+                                       HOME_FLOOR_Y, HOME_FLOOR_WIDTH, EPD_UC8179_TEXT_SIZE_16,
                                        EPD_UC8179_COLOR_BLACK);
     }
     if (status != EPD_UC8179_OK)
@@ -232,6 +377,79 @@ static EPD_UC8179_Status draw_floor_fields(bool include_remote)
     }
   }
   return EPD_UC8179_OK;
+}
+
+static EPD_UC8179_Status draw_error_status(void)
+{
+  uint8_t count = 0U;
+  uint8_t line = 0U;
+  EPD_UC8179_Status status;
+  EPD_UC8179_TextSize size;
+
+  for (uint8_t index = 0U; index < APP_UI_ERROR_COUNT; index++)
+  {
+    if (active_errors[index])
+    {
+      count++;
+    }
+  }
+  size = (count > ERROR_LARGE_LINES) ? EPD_UC8179_TEXT_SIZE_8 :
+                                      EPD_UC8179_TEXT_SIZE_16;
+  if (count == 0U)
+  {
+    status = EPD_UC8179_DrawTextField(epd_display, status_ok,
+                                      ERROR_TEXT_X, ERROR_TEXT_Y, ERROR_TEXT_WIDTH,
+                                      size, EPD_UC8179_COLOR_BLACK);
+    if (status != EPD_UC8179_OK)
+    {
+      return status;
+    }
+  }
+  else
+  {
+    for (uint8_t index = 0U; index < APP_UI_ERROR_COUNT; index++)
+    {
+      if (active_errors[index])
+      {
+        status = EPD_UC8179_DrawTextField(epd_display, error_texts[index],
+                                          ERROR_TEXT_X, ERROR_TEXT_Y + line * size,
+                                          ERROR_TEXT_WIDTH, size, EPD_UC8179_COLOR_BLACK);
+        if (status != EPD_UC8179_OK)
+        {
+          return status;
+        }
+        line++;
+      }
+    }
+  }
+
+  /* A teljes hibaterulet frissuljon a torolt sorok utan is. */
+  return EPD_UC8179_DrawTextField(epd_display, "",
+                                  ERROR_TEXT_X,
+                                  ERROR_TEXT_Y + (ERROR_LARGE_LINES - 1U) * EPD_UC8179_TEXT_SIZE_16,
+                                  ERROR_TEXT_WIDTH, EPD_UC8179_TEXT_SIZE_16,
+                                  EPD_UC8179_COLOR_BLACK);
+}
+
+static EPD_UC8179_Status refresh_error_status(void)
+{
+  EPD_UC8179_Status status =
+      EPD_UC8179_BeginFrame(epd_display, EPD_UC8179_COLOR_WHITE);
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+  status = draw_error_status();
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+  status = EPD_UC8179_RefreshPartial(epd_display);
+  if (status == EPD_UC8179_OK)
+  {
+    error_dirty = false;
+  }
+  return status;
 }
 
 static EPD_UC8179_Status refresh_clock_fields(const RTC_TimeTypeDef *time,
@@ -250,9 +468,9 @@ static EPD_UC8179_Status refresh_clock_fields(const RTC_TimeTypeDef *time,
   format_time_text(time_text, time);
   status = EPD_UC8179_DrawTextField(epd_display,
                                       time_text,
-                                      50U,
-                                      15U,
-                                      144U,
+                                      HOME_TIME_X,
+                                      HOME_TIME_Y,
+                                      HOME_TIME_WIDTH,
                                       EPD_UC8179_TEXT_SIZE_32,
                                       EPD_UC8179_COLOR_BLACK);
   if (status != EPD_UC8179_OK)
@@ -266,9 +484,9 @@ static EPD_UC8179_Status refresh_clock_fields(const RTC_TimeTypeDef *time,
   }
   status = EPD_UC8179_DrawTextField(epd_display,
                                       date_text,
-                                      50U,
-                                      80U,
-                                      338U,
+                                      HOME_DATE_X,
+                                      HOME_DATE_Y,
+                                      HOME_DATE_WIDTH,
                                       EPD_UC8179_TEXT_SIZE_16,
                                       EPD_UC8179_COLOR_BLACK);
   if (status != EPD_UC8179_OK)
@@ -276,6 +494,11 @@ static EPD_UC8179_Status refresh_clock_fields(const RTC_TimeTypeDef *time,
     return status;
   }
   status = draw_measurement_fields();
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+  status = draw_error_status();
   if (status != EPD_UC8179_OK)
   {
     return status;
@@ -309,6 +532,7 @@ static EPD_UC8179_Status update_clock_display(void)
     }
     remember_displayed_rtc(&current_time, &current_date);
     measurements_dirty = false;
+    error_dirty = false;
   }
   if (floor_dirty)
   {
@@ -317,7 +541,7 @@ static EPD_UC8179_Status update_clock_display(void)
     {
       return status;
     }
-    status = draw_floor_fields(false);
+    status = draw_floor_fields();
     if (status != EPD_UC8179_OK)
     {
       return status;
@@ -411,9 +635,9 @@ static EPD_UC8179_Status refresh_settings_fields(bool refresh_time,
     format_time_text(time_text, &settings_time);
     status = EPD_UC8179_DrawTextField(epd_display,
                                       time_text,
-                                      205U,
-                                      130U,
-                                      390U,
+                                      SETTINGS_TIME_X,
+                                      SETTINGS_TIME_Y,
+                                      SETTINGS_TIME_WIDTH,
                                       EPD_UC8179_TEXT_SIZE_NUMERIC_FIT,
                                       EPD_UC8179_COLOR_BLACK);
     if (status != EPD_UC8179_OK)
@@ -427,9 +651,9 @@ static EPD_UC8179_Status refresh_settings_fields(bool refresh_time,
     format_numeric_date_text(date_text, &settings_date);
     status = EPD_UC8179_DrawTextField(epd_display,
                                       date_text,
-                                      220U,
-                                      328U,
-                                      360U,
+                                      SETTINGS_DATE_X,
+                                      SETTINGS_DATE_Y,
+                                      SETTINGS_DATE_WIDTH,
                                       EPD_UC8179_TEXT_SIZE_48,
                                       EPD_UC8179_COLOR_BLACK);
     if (status != EPD_UC8179_OK)
@@ -451,19 +675,19 @@ static EPD_UC8179_Status draw_settings_page(void)
     EPD_UC8179_TextSize size;
   } labels[] =
   {
-    {"ORA / DATUM BEALLITAS", 211U, 18U, EPD_UC8179_TEXT_SIZE_24},
-    {"+", 271U, 70U, EPD_UC8179_TEXT_SIZE_32},
-    {"+", 505U, 70U, EPD_UC8179_TEXT_SIZE_32},
-    {"-", 271U, 242U, EPD_UC8179_TEXT_SIZE_32},
-    {"-", 505U, 242U, EPD_UC8179_TEXT_SIZE_32},
-    {"+", 283U, 294U, EPD_UC8179_TEXT_SIZE_24},
-    {"+", 427U, 294U, EPD_UC8179_TEXT_SIZE_24},
-    {"+", 535U, 294U, EPD_UC8179_TEXT_SIZE_24},
-    {"-", 283U, 382U, EPD_UC8179_TEXT_SIZE_24},
-    {"-", 427U, 382U, EPD_UC8179_TEXT_SIZE_24},
-    {"-", 535U, 382U, EPD_UC8179_TEXT_SIZE_24},
-    {"MENTES", 660U, 444U, EPD_UC8179_TEXT_SIZE_16},
-    {"<", 760U, 438U, EPD_UC8179_TEXT_SIZE_32}
+    {"ORA / DATUM BEALLITAS", SETTINGS_TITLE_X, SETTINGS_TITLE_Y, EPD_UC8179_TEXT_SIZE_24},
+    {"+", SETTINGS_HOUR_LABEL_X, SETTINGS_TIME_PLUS_Y, EPD_UC8179_TEXT_SIZE_32},
+    {"+", SETTINGS_MINUTE_LABEL_X, SETTINGS_TIME_PLUS_Y, EPD_UC8179_TEXT_SIZE_32},
+    {"-", SETTINGS_HOUR_LABEL_X, SETTINGS_TIME_MINUS_Y, EPD_UC8179_TEXT_SIZE_32},
+    {"-", SETTINGS_MINUTE_LABEL_X, SETTINGS_TIME_MINUS_Y, EPD_UC8179_TEXT_SIZE_32},
+    {"+", SETTINGS_YEAR_LABEL_X, SETTINGS_DATE_PLUS_Y, EPD_UC8179_TEXT_SIZE_24},
+    {"+", SETTINGS_MONTH_LABEL_X, SETTINGS_DATE_PLUS_Y, EPD_UC8179_TEXT_SIZE_24},
+    {"+", SETTINGS_DAY_LABEL_X, SETTINGS_DATE_PLUS_Y, EPD_UC8179_TEXT_SIZE_24},
+    {"-", SETTINGS_YEAR_LABEL_X, SETTINGS_DATE_MINUS_Y, EPD_UC8179_TEXT_SIZE_24},
+    {"-", SETTINGS_MONTH_LABEL_X, SETTINGS_DATE_MINUS_Y, EPD_UC8179_TEXT_SIZE_24},
+    {"-", SETTINGS_DAY_LABEL_X, SETTINGS_DATE_MINUS_Y, EPD_UC8179_TEXT_SIZE_24},
+    {"MENTES", SETTINGS_SAVE_LABEL_X, SETTINGS_SAVE_LABEL_Y, EPD_UC8179_TEXT_SIZE_16},
+    {"<", SETTINGS_BACK_LABEL_X, SETTINGS_BACK_LABEL_Y, EPD_UC8179_TEXT_SIZE_32}
   };
   char time_text[6];
   char date_text[11];
@@ -502,9 +726,9 @@ static EPD_UC8179_Status draw_settings_page(void)
 
   status = EPD_UC8179_DrawTextField(epd_display,
                                     time_text,
-                                    205U,
-                                    130U,
-                                    390U,
+                                    SETTINGS_TIME_X,
+                                    SETTINGS_TIME_Y,
+                                    SETTINGS_TIME_WIDTH,
                                     EPD_UC8179_TEXT_SIZE_NUMERIC_FIT,
                                     EPD_UC8179_COLOR_BLACK);
   if (status != EPD_UC8179_OK)
@@ -513,16 +737,26 @@ static EPD_UC8179_Status draw_settings_page(void)
   }
   status = EPD_UC8179_DrawTextField(epd_display,
                                     date_text,
-                                    220U,
-                                    328U,
-                                    360U,
+                                    SETTINGS_DATE_X,
+                                    SETTINGS_DATE_Y,
+                                    SETTINGS_DATE_WIDTH,
                                     EPD_UC8179_TEXT_SIZE_48,
                                     EPD_UC8179_COLOR_BLACK);
   if (status != EPD_UC8179_OK)
   {
     return status;
   }
-  return EPD_UC8179_Refresh(epd_display);
+  status = draw_error_status();
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+  status = EPD_UC8179_Refresh(epd_display);
+  if (status == EPD_UC8179_OK)
+  {
+    error_dirty = false;
+  }
+  return status;
 }
 
 static EPD_UC8179_Status draw_first_page(void)
@@ -541,11 +775,11 @@ static EPD_UC8179_Status draw_first_page(void)
     float value;
   } values[] =
   {
-    {202U, 250U, 60U, EPD_UC8179_TEXT_SIZE_16, 28.5f},
-    {202U, 368U, 60U, EPD_UC8179_TEXT_SIZE_16, 33.2f},
-    {270U, 250U, 60U, EPD_UC8179_TEXT_SIZE_16, 24.7f},
-    {270U, 368U, 60U, EPD_UC8179_TEXT_SIZE_16, 26.2f},
-    {248U, 310U, 30U, EPD_UC8179_TEXT_SIZE_8, 1.5}
+    {HOME_PUMP_LEFT_X, HOME_PUMP_TOP_Y, HOME_PUMP_VALUE_WIDTH, EPD_UC8179_TEXT_SIZE_16, 28.5f},
+    {HOME_PUMP_LEFT_X, HOME_PUMP_BOTTOM_Y, HOME_PUMP_VALUE_WIDTH, EPD_UC8179_TEXT_SIZE_16, 33.2f},
+    {HOME_PUMP_RIGHT_X, HOME_PUMP_TOP_Y, HOME_PUMP_VALUE_WIDTH, EPD_UC8179_TEXT_SIZE_16, 24.7f},
+    {HOME_PUMP_RIGHT_X, HOME_PUMP_BOTTOM_Y, HOME_PUMP_VALUE_WIDTH, EPD_UC8179_TEXT_SIZE_16, 26.2f},
+    {HOME_PUMP_FLOW_X, HOME_PUMP_FLOW_Y, HOME_PUMP_FLOW_WIDTH, EPD_UC8179_TEXT_SIZE_8, 1.5f}
   };
   EPD_UC8179_Status status;
 
@@ -571,9 +805,9 @@ static EPD_UC8179_Status draw_first_page(void)
 
   status = EPD_UC8179_DrawTextField(epd_display,
                                     time_text,
-                                    50U,
-                                    15U,
-                                    144U,
+                                    HOME_TIME_X,
+                                    HOME_TIME_Y,
+                                    HOME_TIME_WIDTH,
                                     EPD_UC8179_TEXT_SIZE_32,
                                     EPD_UC8179_COLOR_BLACK);
   if (status != EPD_UC8179_OK)
@@ -582,22 +816,16 @@ static EPD_UC8179_Status draw_first_page(void)
   }
   status = EPD_UC8179_DrawTextField(epd_display,
                                     date_text,
-                                    50U,
-                                    80U,
-                                    338U,
+                                    HOME_DATE_X,
+                                    HOME_DATE_Y,
+                                    HOME_DATE_WIDTH,
                                     EPD_UC8179_TEXT_SIZE_16,
                                     EPD_UC8179_COLOR_BLACK);
   if (status != EPD_UC8179_OK)
   {
     return status;
   }
-  status = EPD_UC8179_DrawTextField(epd_display,
-                                    "HOSZIVATTYU: MUKODIK",
-                                    410U,
-                                    250U,
-                                    330U,
-                                    EPD_UC8179_TEXT_SIZE_16,
-                                    EPD_UC8179_COLOR_BLACK);
+  status = draw_error_status();
   if (status != EPD_UC8179_OK)
   {
     return status;
@@ -607,7 +835,7 @@ static EPD_UC8179_Status draw_first_page(void)
   {
     return status;
   }
-  status = draw_floor_fields(true);
+  status = draw_floor_fields();
   if (status != EPD_UC8179_OK)
   {
     return status;
@@ -636,6 +864,7 @@ static EPD_UC8179_Status draw_first_page(void)
     remember_displayed_rtc(&current_time, &current_date);
     measurements_dirty = false;
     floor_dirty = false;
+    error_dirty = false;
   }
   return status;
 }
@@ -646,25 +875,25 @@ static SettingsField settings_field_for_touch(const GT911_TouchPoint *point,
   bool time_row;
   bool date_row;
 
-  if ((point->y >= 65U) && (point->y <= 120U))
+  if ((point->y >= SETTINGS_TIME_PLUS_Y_MIN) && (point->y <= SETTINGS_TIME_PLUS_Y_MAX))
   {
     *direction = 1;
     time_row = true;
     date_row = false;
   }
-  else if ((point->y >= 238U) && (point->y <= 280U))
+  else if ((point->y >= SETTINGS_TIME_MINUS_Y_MIN) && (point->y <= SETTINGS_TIME_MINUS_Y_MAX))
   {
     *direction = -1;
     time_row = true;
     date_row = false;
   }
-  else if ((point->y >= 294U) && (point->y <= 322U))
+  else if ((point->y >= SETTINGS_DATE_PLUS_Y_MIN) && (point->y <= SETTINGS_DATE_PLUS_Y_MAX))
   {
     *direction = 1;
     time_row = false;
     date_row = true;
   }
-  else if ((point->y >= 380U) && (point->y <= 414U))
+  else if ((point->y >= SETTINGS_DATE_MINUS_Y_MIN) && (point->y <= SETTINGS_DATE_MINUS_Y_MAX))
   {
     *direction = -1;
     time_row = false;
@@ -677,26 +906,26 @@ static SettingsField settings_field_for_touch(const GT911_TouchPoint *point,
 
   if (time_row)
   {
-    if ((point->x >= 205U) && (point->x <= 361U))
+    if ((point->x >= SETTINGS_HOUR_X_MIN) && (point->x <= SETTINGS_HOUR_X_MAX))
     {
       return SETTINGS_FIELD_HOUR;
     }
-    if ((point->x >= 439U) && (point->x <= 595U))
+    if ((point->x >= SETTINGS_MINUTE_X_MIN) && (point->x <= SETTINGS_MINUTE_X_MAX))
     {
       return SETTINGS_FIELD_MINUTE;
     }
   }
   if (date_row)
   {
-    if ((point->x >= 220U) && (point->x <= 364U))
+    if ((point->x >= SETTINGS_YEAR_X_MIN) && (point->x <= SETTINGS_YEAR_X_MAX))
     {
       return SETTINGS_FIELD_YEAR;
     }
-    if ((point->x >= 400U) && (point->x <= 472U))
+    if ((point->x >= SETTINGS_MONTH_X_MIN) && (point->x <= SETTINGS_MONTH_X_MAX))
     {
       return SETTINGS_FIELD_MONTH;
     }
-    if ((point->x >= 508U) && (point->x <= 580U))
+    if ((point->x >= SETTINGS_DAY_X_MIN) && (point->x <= SETTINGS_DAY_X_MAX))
     {
       return SETTINGS_FIELD_DAY;
     }
@@ -981,14 +1210,14 @@ static EPD_UC8179_Status process_touch_frame(
     const GT911_TouchPoint *point = &points[index];
 
     if ((current_page == APP_PAGE_HOME) &&
-        (point->x >= 762U) && (point->x <= 787U) &&
-        (point->y >= 401U) && (point->y <= 426U))
+        (point->x >= HOME_CLOCK_BUTTON_X_MIN) && (point->x <= HOME_CLOCK_BUTTON_X_MAX) &&
+        (point->y >= HOME_CLOCK_BUTTON_Y_MIN) && (point->y <= HOME_CLOCK_BUTTON_Y_MAX))
     {
       return open_settings_page();
     }
     if ((current_page == APP_PAGE_CLOCK_SETTINGS) &&
-        (point->x >= 750U) && (point->x <= 799U) &&
-        (point->y >= 430U) && (point->y <= 479U))
+        (point->x >= SETTINGS_BACK_X_MIN) && (point->x <= SETTINGS_BACK_X_MAX) &&
+        (point->y >= SETTINGS_BACK_Y_MIN) && (point->y <= SETTINGS_BACK_Y_MAX))
     {
       return return_to_home_page();
     }
@@ -1022,6 +1251,20 @@ EPD_UC8179_Status AppUI_Init(EPD_UC8179 *display, RTC_HandleTypeDef *rtc)
   touch_contact_active = false;
   settings_dirty_fields = 0U;
   return draw_first_page();
+}
+
+void AppUI_SetPeripheralError(AppUI_PeripheralError error, bool active)
+{
+  if ((error < APP_UI_ERROR_NRF_INIT) || (error >= APP_UI_ERROR_COUNT))
+  {
+    Error_Handler();
+    return;
+  }
+  if (active_errors[error] != active)
+  {
+    active_errors[error] = active;
+    error_dirty = true;
+  }
 }
 
 void AppUI_SetIndoor(bool valid, float temperature, float humidity)
@@ -1062,9 +1305,18 @@ EPD_UC8179_Status AppUI_ProcessTouchFrame(
 
 EPD_UC8179_Status AppUI_Update(void)
 {
+  EPD_UC8179_Status status;
   if (current_page == APP_PAGE_HOME)
   {
-    return update_clock_display();
+    status = update_clock_display();
   }
-  return update_settings_page();
+  else
+  {
+    status = update_settings_page();
+  }
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+  return error_dirty ? refresh_error_status() : EPD_UC8179_OK;
 }
