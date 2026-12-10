@@ -8,7 +8,7 @@ import tempfile
 import zlib
 
 from unicorn import Uc, UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_THUMB
-from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_SP
+from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_SP
 
 
 def save_png(path, rows):
@@ -123,12 +123,32 @@ def main():
 
         detail_address = symbols["capture_detail_screen"] & ~1
         machine.hook_add(UC_HOOK_CODE, capture_detail, begin=detail_address, end=detail_address)
+        inversion = {phase: bytearray() for phase in range(1, 11)}
+
+        def capture_inversion(machine, address, size, user_data):
+            del address, size, user_data
+            phase = machine.reg_read(UC_ARM_REG_R2)
+            length = machine.reg_read(UC_ARM_REG_R1)
+            inversion[phase].extend(machine.mem_read(machine.reg_read(UC_ARM_REG_R0), length))
+
+        inversion_address = symbols["capture_inversion"] & ~1
+        machine.hook_add(UC_HOOK_CODE, capture_inversion,
+                         begin=inversion_address, end=inversion_address)
         machine.reg_write(UC_ARM_REG_SP, 0x2000FFF8)
         machine.emu_start(symbols["main"] | 1, symbols["test_done"] & ~1,
                           count=500_000_000)
         result = struct.unpack("<i", machine.mem_read(symbols["test_result"], 4))[0]
         if result != 1 or len(preview) != 218 or len(detail_preview) != 480:
             raise SystemExit(f"Graph test failed at C line {result}; rows: {len(preview)}, {len(detail_preview)}")
+        for normal, dark, restored in ((1, 3, 5), (2, 4, 6)):
+            if not inversion[normal] or inversion[normal] != inversion[restored]:
+                raise SystemExit("Inversion test failed: restored frame differs")
+            if bytes(b ^ 0xFF for b in inversion[normal]) != inversion[dark]:
+                raise SystemExit("Inversion test failed: dark frame is not the complement")
+        if len(inversion[7]) != 48000 or inversion[7] != inversion[8]:
+            raise SystemExit("Clock settings incorrectly display an error")
+        if len(inversion[9]) != 48000 or len(inversion[10]) != 48000 or inversion[9] == inversion[10]:
+            raise SystemExit("Home page did not reflect the changed error")
         if args.preview:
             save_png(args.preview, preview)
         if args.detail_preview:

@@ -66,9 +66,9 @@ Az AM2320 belső hőmérsékletét és páratartalmát induláskor és percenké
 
 Az nRF-adatcsomag fogadását és a kijelző frissítését a projektgazda hardveren sikeresen ellenőrizte.
 
-A kezdőlap érintőgombjai a jobb alsó sarokban vannak: az első az óra/dátum beállítását, a második a részletes statisztikát nyitja meg. A megjelenítési és érintési koordináták az `app_ui.c` elején lévő elnevezett konstansokban módosíthatók. A gépházi hőmérséklet, páratartalom és akkufeszültség külön adatforrásra vár, ezért egyelőre `--` látható.
+A kezdőlap jobb alsó sarkában az első érintőgomb az óra/dátum beállítását, a második az általános beállításokat nyitja meg. A részletes statisztika a kezdőlapi diagram teljes `(399,6)–(793,233)` területének érintésével nyitható meg. A megjelenítési és érintési koordináták az `app_ui.c` elején lévő elnevezett konstansokban módosíthatók. A gépházi hőmérséklet, páratartalom és akkufeszültség külön adatforrásra vár, ezért egyelőre `--` látható.
 
-A bal oldali hibamező az összes aktív perifériahibát egymás alatt, hiba nélkül a `NINCS HIBA` feliratot mutatja. Ötnél több hibánál kisebb betűméretet használ. Az nRF és a GT911 hibája nem állítja le a főprogramot: az inicializálásuk 5 másodpercenként ismétlődik. Az adás-, vétel- és érintésolvasási hibák a következő sikeres megfelelő műveletkor törlődnek. Az AM2320 és az engedélyezett DS18B20 érzékelők állapota a következő méréskor frissül. Az RTC, a kijelző vagy a vezérlő alapvető perifériáinak hibájánál továbbra is a LED-es hibajelzés lép működésbe.
+A kezdőlap bal oldali hibamezője az összes aktív perifériahibát egymás alatt, hiba nélkül a `NINCS HIBA` feliratot mutatja. A többi lapon a hibamező nem látható; az állapotváltozások a kezdőlapra visszatérve jelennek meg. Ötnél több hibánál kisebb betűméretet használ. Az nRF és a GT911 hibája nem állítja le a főprogramot: az inicializálásuk 5 másodpercenként ismétlődik. Az adás-, vétel- és érintésolvasási hibák a következő sikeres megfelelő műveletkor törlődnek. Az AM2320 és az engedélyezett DS18B20 érzékelők állapota a következő méréskor frissül. Az RTC, a kijelző vagy a vezérlő alapvető perifériáinak hibájánál továbbra is a LED-es hibajelzés lép működésbe.
 
 A nyolc DS18B20 olvasása elő van készítve, de nincs bekapcsolva: a `main.c` fájlban a `DS18B20_ENABLED_MASK` bitjei külön engedélyezik az 1–8. szenzort (például `0x01U` csak az elsőt). Az egyvezetékes busz időzítését és a bekötést fizikai eszközön ellenőrizni kell. Az érvénytelen vagy hiányzó adatok helyén `--` jelenik meg. A kilencedik, rádiós gépészkamrai érzékelő csomagformátuma még nem ismert, ezért ott is `--` látható.
 
@@ -84,19 +84,23 @@ Ismeretlen foglalt terület, Flash-hiba vagy napra visszafelé állított RTC es
 
 A kezdőlapon a felső diagram a hőmérsékletet, az alsó a páratartalmat mutatja. A 31 naptári nap balról jobbra halad; a folytonos oszlop a külső, a pontozott a belső napi minimum–maximum tartomány. A hiányzó adat helye üres; a hőmérséklet skálája az adatokhoz igazodik, a páratartalomé 0–100%. A diagram soronként készül, külön képpuffer nélkül.
 
-A második kezdőlapi gomb a részletes statisztikai oldalra vezet. Az oldal nagyobb diagramokat, sűrűbb skálázást és minden naphoz dátumjelölést mutat; a bal felső óra tovább frissül. A jobb alsó `<` gombbal lehet visszatérni. OFF módban a lap jelzi, hogy a statisztika ki van kapcsolva.
+A diagram érintése a részletes statisztikai oldalra vezet. Az oldal nagyobb diagramokat, sűrűbb skálázást és minden naphoz dátumjelölést mutat; a bal felső óra tovább frissül. A jobb alsó `<` gombbal lehet visszatérni. OFF módban a lap jelzi, hogy a statisztika ki van kapcsolva.
 
 [Kezdőlapi diagram előnézete](./IMG/statistika.png) · [Részletes oldal előnézete](./IMG/statistika_nagy.png)
 
-A `Core\Inc\statistics_config.h` fájlban egyetlen `STATISTICS_MODE` definícióval választható:
+A beállítóoldalon a sorok érintésével váltható a statisztika, a normál állapotjelző LED és a megjelenés. A világos/sötét téma a teljes kijelzőt, a háttérképet és a diagramokat is invertálja. A LED kikapcsolása a normál villogásra vonatkozik; súlyos hiba esetén a hibajelzés megmarad. Az oldalról a jobb alsó `<` gombbal lehet visszalépni.
+
+A statisztika üzemmódjai:
 
 - `STATISTICS_OFF`: nincs diagram, gyűjtés vagy statisztikai Flash-hozzáférés.
 - `STATISTICS_DEMO` **(alapértelmezett)**: a `Core\Inc\statistics_demo.h` 31 napi mintaadata látszik `TESZT` jelöléssel. A gyűjtés és a statisztikai Flash-olvasás/írás ki van kapcsolva.
 - `STATISTICS_LIVE`: a valódi mérések gyűjtése, mentése és megjelenítése aktív. Az új szélsőértékek és a napváltás frissítik a diagramot.
 
-Az üzemmód módosítása után újra kell fordítani a firmware-t. A DEMO mód futás közben nem törli a korábbi adatokat, de a firmware feltöltőprogramjában külön ügyelni kell arra, hogy ne teljes Flash-törlést válasszunk.
+A beállítások csak RAM-ban maradnak: újraindításkor a LED bekapcsolt, a téma világos, a statisztika pedig a `Core\Inc\statistics_config.h` fájl `STATISTICS_MODE` fordítási alapértékére áll vissza. Mindhárom statisztikai mód kódja a firmware része; váltásukhoz nem kell újrafordítani. Külön Flash-kapcsoló nincs: a statisztikai Flash-hozzáférés csak LIVE módban engedélyezett. LIVE módból kilépéskor nincs külön mentés, ezért az órás mentés óta gyűjtött adatok áramtalanításkor elveszhetnek. A DEMO mód futás közben nem törli a korábbi adatokat, de a firmware feltöltőprogramjában külön ügyelni kell arra, hogy ne teljes Flash-törlést válasszunk.
 
-Az ARM GCC és a Python `unicorn` csomag telepítése után a tárolás és a diagram tesztelhető: `python tests\run_statistics_test.py --toolchain <ARM-GCC-bin>` és `python tests\run_statistics_graph_test.py --toolchain <ARM-GCC-bin>`. Utóbbinál a `--mode live`, `--mode demo` vagy `--mode off` választja a tesztelt UI-üzemmódot; `--detail-preview <fájlnév.png>` a részletes oldal helyi előnézetét menti.
+Az ARM GCC és a Python `unicorn` csomag telepítése után a tárolás és a diagram tesztelhető: `python tests\run_statistics_test.py --toolchain <ARM-GCC-bin>` és `python tests\run_statistics_graph_test.py --toolchain <ARM-GCC-bin>`. A futásidejű statisztikai és LED-logikához az első parancs `--runtime` kapcsolója használható. A grafikus tesztnél a `--mode live`, `--mode demo` vagy `--mode off` az indulási UI-üzemmódot választja; `--detail-preview <fájlnév.png>` a részletes oldal helyi előnézetét menti.
+
+A Debug build mérete 116 572 B text, 36 B data és 6 952 B BSS. A módváltás, a LED elektromos kikapcsolása, a sötét téma és a LIVE Flash-mentés új működését fizikai hardveren is ellenőrizni kell.
 
 ## Fordítás és hibakeresés VS Code-ban
 

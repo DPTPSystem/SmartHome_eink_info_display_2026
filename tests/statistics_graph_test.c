@@ -11,9 +11,13 @@ static uint8_t command;
 static unsigned windows, sent_rows, full_rows;
 static unsigned graph_refreshes;
 static unsigned all_refreshes;
+static bool first_data_row;
+static uint8_t first_row_byte;
 static uint8_t last_window[9];
 static bool capture_screen;
 static unsigned screen_row;
+static unsigned inversion_phase;
+static const uint8_t *home_background;
 static bool clear_row_ok, full_graph_ok;
 static RTC_TimeTypeDef now_time;
 static RTC_DateTypeDef now_date;
@@ -45,14 +49,40 @@ __attribute__((noinline)) void capture_detail_screen(const uint8_t *pixels, uint
   __asm volatile ("" ::: "memory");
 }
 
+__attribute__((noinline)) void capture_inversion(const uint8_t *pixels, uint16_t length,
+                                                  unsigned phase)
+{
+  (void)pixels; (void)length; (void)phase;
+  __asm volatile ("" ::: "memory");
+}
+
 static bool write_port(void *context, bool data, const uint8_t *bytes, uint16_t length)
 {
   (void)context;
+  if (data && command == 0x13U && inversion_phase != 0U)
+    capture_inversion(bytes, length, inversion_phase);
   if (!data)
   {
     command = bytes[0];
-    if (command == 0x13U) all_refreshes++;
+    if (command == 0x13U) { all_refreshes++; first_data_row = true; }
     if (command == 0x13U && display.row_renderer != NULL) graph_refreshes++;
+  }
+  else if (command == 0x13U && first_data_row)
+  {
+    first_row_byte = bytes[0];
+    first_data_row = false;
+    if (length == EPD_UC8179_WIDTH / 8U)
+    {
+      if (capture_screen) capture_detail_screen(bytes, (uint16_t)screen_row++);
+      if (full_rows == 12U) full_graph_ok = bytes[51] != 0xFFU;
+      full_rows++;
+    }
+    else if (length == 49U)
+    {
+      if (sent_rows == 220U - STAT_GRAPH_Y)
+        clear_row_ok = bytes[0] == 0x0FU && bytes[48] == 0xF8U;
+      sent_rows++;
+    }
   }
   else if (command == 0x90U && length == 9U)
   {
@@ -117,6 +147,7 @@ static void run_ui_tests(void)
   now_date.WeekDay = RTC_WEEKDAY_THURSDAY;
   graph_refreshes = 0U;
   CHECK(AppUI_Init(&display, &rtc) == EPD_UC8179_OK);
+  home_background = display.page_background;
 #if STATISTICS_MODE == STATISTICS_LIVE
   CHECK(graph_refreshes == 1U);
   CHECK(AppUI_Update() == EPD_UC8179_OK && graph_refreshes == 1U);
@@ -136,7 +167,7 @@ static void run_ui_tests(void)
   CHECK(AppUI_Update() == EPD_UC8179_OK && graph_refreshes == 4U);
 
   CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
-  points[0].x = 750U; points[0].y = 420U;
+  points[0].x = 500U; points[0].y = 100U;
   capture_screen = true;
   CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
   capture_screen = false;
@@ -165,7 +196,7 @@ static void run_ui_tests(void)
 #else
   CHECK(graph_refreshes == 0U);
 #endif
-  points[0].x = 750U; points[0].y = 420U;
+  points[0].x = 500U; points[0].y = 100U;
   capture_screen = true;
   CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
   capture_screen = false;
@@ -181,6 +212,110 @@ static void run_ui_tests(void)
   points[0].x = 770U; points[0].y = 450U;
   CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
 #endif
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 750U; points[0].y = 420U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(first_row_byte == 0xFFU && AppUI_IsLedEnabled());
+  AppUI_StatisticsMode initial = AppUI_GetStatisticsMode();
+  AppUI_StatisticsMode next = initial == APP_UI_STATISTICS_OFF ? APP_UI_STATISTICS_DEMO :
+                              initial == APP_UI_STATISTICS_DEMO ? APP_UI_STATISTICS_LIVE :
+                                                                  APP_UI_STATISTICS_OFF;
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 100U; points[0].y = 120U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(AppUI_GetStatisticsMode() == next);
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(AppUI_GetStatisticsMode() == next);
+  for (unsigned i = 0U; i < 3U; i++)
+  {
+    next = next == APP_UI_STATISTICS_OFF ? APP_UI_STATISTICS_DEMO :
+           next == APP_UI_STATISTICS_DEMO ? APP_UI_STATISTICS_LIVE : APP_UI_STATISTICS_OFF;
+    CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+    CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+    CHECK(AppUI_GetStatisticsMode() == next);
+  }
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].y = 200U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(!AppUI_IsLedEnabled());
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].y = 280U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(display.inverted && first_row_byte == 0x00U);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(!display.inverted && first_row_byte == 0xFFU);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 770U; points[0].y = 450U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  unsigned before = all_refreshes;
+  points[0].x = 398U; points[0].y = 6U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK && all_refreshes == before);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 399U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK && all_refreshes > before);
+}
+
+static void run_inversion_tests(void)
+{
+  RTC_DateTypeDef date = {0};
+  date.Year = 26U; date.Month = 12U; date.Date = 10U;
+  CHECK(home_background != NULL);
+  CHECK(EPD_UC8179_SetPageBackground(&display, home_background,
+                                    EPD_UC8179_WIDTH / 8U * EPD_UC8179_HEIGHT) == EPD_UC8179_OK);
+  for (unsigned theme = 0U; theme < 3U; theme++)
+  {
+    CHECK(EPD_UC8179_SetInverted(&display, theme == 1U) == EPD_UC8179_OK);
+    for (unsigned partial = 0U; partial < 2U; partial++)
+    {
+      CHECK(EPD_UC8179_BeginFrame(&display, EPD_UC8179_COLOR_WHITE) == EPD_UC8179_OK);
+      CHECK(EPD_UC8179_DrawText(&display, "TEST 12:34", 40U, 15U,
+                                EPD_UC8179_TEXT_SIZE_16, EPD_UC8179_COLOR_BLACK) == EPD_UC8179_OK);
+      CHECK(StatisticsGraph_Queue(&display, statistics_demo, &date, true) == EPD_UC8179_OK);
+      inversion_phase = 1U + theme * 2U + partial;
+      EPD_UC8179_Status status = partial ? EPD_UC8179_RefreshPartial(&display) :
+                                           EPD_UC8179_Refresh(&display);
+      inversion_phase = 0U;
+      CHECK(status == EPD_UC8179_OK);
+    }
+  }
+}
+
+static void run_clock_error_tests(void)
+{
+  GT911_TouchPoint points[GT911_MAX_TOUCHES] = {{0}};
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 770U; points[0].y = 450U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  AppUI_SetPeripheralError(APP_UI_ERROR_NRF_RX, false);
+  CHECK(AppUI_Update() == EPD_UC8179_OK);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 700U; points[0].y = 420U;
+  inversion_phase = 7U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  inversion_phase = 0U;
+  unsigned before = all_refreshes;
+  AppUI_SetPeripheralError(APP_UI_ERROR_NRF_RX, true);
+  CHECK(AppUI_Update() == EPD_UC8179_OK && all_refreshes == before);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 770U; points[0].y = 450U;
+  inversion_phase = 9U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  inversion_phase = 0U;
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 700U; points[0].y = 420U;
+  inversion_phase = 8U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  inversion_phase = 0U;
+  before = all_refreshes;
+  AppUI_SetPeripheralError(APP_UI_ERROR_NRF_RX, false);
+  CHECK(AppUI_Update() == EPD_UC8179_OK && all_refreshes == before);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 770U; points[0].y = 450U;
+  inversion_phase = 10U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  inversion_phase = 0U;
 }
 
 static void run_tests(void)
@@ -273,6 +408,10 @@ static void run_tests(void)
   date.Year = 25U; date.Month = 2U; date.Date = 29U;
   CHECK(StatisticsGraph_Queue(&display, sparse, &date, false) == EPD_UC8179_INVALID_ARGUMENT);
   run_ui_tests();
+  if (test_result != 0) return;
+  run_inversion_tests();
+  if (test_result != 0) return;
+  run_clock_error_tests();
   if (test_result != 0) return;
   test_result = 1;
 }

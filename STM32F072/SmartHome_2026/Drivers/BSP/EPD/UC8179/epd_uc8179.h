@@ -80,6 +80,7 @@ typedef struct
   bool frame_open;
   bool page_background_loaded;
   bool partial_mode_initialized;
+  bool inverted;
   EPD_UC8179_Color frame_background;
   const uint8_t *page_background;
   EPD_UC8179_Color page_background_color;
@@ -94,6 +95,8 @@ typedef struct
 } EPD_UC8179;
 
 EPD_UC8179_Status EPD_UC8179_Init(EPD_UC8179 *display, const EPD_UC8179_Port *port);
+/* Inverts subsequent full and partial frames; redraw the active page after changing it. */
+EPD_UC8179_Status EPD_UC8179_SetInverted(EPD_UC8179 *display, bool inverted);
 /*
  * Selects a backing bitmap for future full and partial refreshes without
  * immediately drawing it. The bitmap must remain valid while the page is active.

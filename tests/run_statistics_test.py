@@ -13,6 +13,7 @@ from unicorn.arm_const import UC_ARM_REG_SP
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--toolchain", default="", help="ARM GCC bin directory")
+    parser.add_argument("--runtime", action="store_true", help="Test runtime settings gating")
     args = parser.parse_args()
     gcc = str(Path(args.toolchain) / "arm-none-eabi-gcc")
     nm = str(Path(args.toolchain) / "arm-none-eabi-nm")
@@ -20,6 +21,8 @@ def main():
     project = root / "STM32F072" / "SmartHome_2026"
     inc = [
         project / "Core" / "Inc",
+        project / "Drivers" / "BSP" / "EPD" / "UC8179",
+        project / "Drivers" / "BSP" / "EPD" / "Platform" / "STM32F0",
         project / "Drivers" / "STM32F0xx_HAL_Driver" / "Inc",
         project / "Drivers" / "STM32F0xx_HAL_Driver" / "Inc" / "Legacy",
         project / "Drivers" / "CMSIS" / "Device" / "ST" / "STM32F0xx" / "Include",
@@ -27,10 +30,12 @@ def main():
     ]
     with tempfile.TemporaryDirectory(prefix="statistics-test-") as temp:
         elf = Path(temp) / "test.elf"
+        sources = ([root / "tests" / "settings_runtime_test.c"] if args.runtime else
+                   [root / "tests" / "statistics_test.c",
+                    project / "Core" / "Src" / "statistics.c",
+                    project / "Core" / "Src" / "flash.c"])
         command = [
-            gcc, str(root / "tests" / "statistics_test.c"),
-            str(project / "Core" / "Src" / "statistics.c"),
-            str(project / "Core" / "Src" / "flash.c"),
+            gcc, *map(str, sources),
             "-mcpu=cortex-m0", "-mthumb", "-std=gnu11",
             "-DUSE_HAL_DRIVER", "-DSTM32F072xB",
             *["-I" + str(path) for path in inc],
@@ -66,7 +71,10 @@ def main():
         result = struct.unpack("<i", machine.mem_read(symbols["test_result"], 4))[0]
         if result != 1:
             raise SystemExit(f"Statistics test failed at C line {result}")
-        print("PASS: measurements, recovery, interrupted writes, rollover and 31-day window")
+        if args.runtime:
+            print("PASS: statistics mode gating, retry and heartbeat LED configuration")
+        else:
+            print("PASS: measurements, recovery, interrupted writes, rollover and 31-day window")
 
 
 if __name__ == "__main__":

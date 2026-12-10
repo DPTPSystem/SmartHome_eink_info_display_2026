@@ -132,3 +132,13 @@ Ez az oldal a projekt fejlesztéséről folytatott beszélgetés és a kapcsoló
 66. A második kezdőlapi gomb részletes, nagyobb léptékű hőmérséklet- és páratartalom-diagramot nyit, napi dátumjelöléssel. A bal felső óra frissül, a jobb alsó `<` visszavezet a kezdőlapra. A rajzolás változatlanul sorbufferrel történik; OFF módban a lap tájékoztat a kikapcsolt statisztikáról.
 67. A DEMO Debug build sikeres: 107 380 B text, 32 B data és 5 712 B BSS. ARM-emulátoron mindhárom UI-üzemmód, az óramező és diagram elkülönített részleges frissítése, a lapváltás és az adattárolás tesztje sikerült. A projektgazda visszajelzése szerint a részletes oldal jól működik.
 68. A módosított kezdőlapi háttérképből újragenerálódott a firmware bitmapje; a két statisztikai előnézeti kép is a projektbe került. Az új háttérváltozat fizikai tesztje még hátravan.
+
+## Futásidejű beállítások — 2026-12-10
+
+69. A kezdőlapi diagram teljes kerete nyitja a részletes statisztikát; a második gomb általános beállítóoldalra vezet. A statisztika OFF/DEMO/LIVE módja, a normál LED-villogás és a teljes képernyő világos/sötét megjelenése érintéssel váltható. A beállítások újraindításig érvényesek; a súlyos hibajelzés a LED kikapcsolása után is aktív.
+70. A `STATISTICS_MODE` az indulási alapértéket adja, a három üzemmód kódja a firmware-ben marad. Statisztikai Flash-hozzáférés csak LIVE módban történik; külön kapcsoló és módváltáskori rendkívüli mentés nincs.
+71. A Debug build sikeres: 116 636 B text, 36 B data és 6 952 B BSS. Az ARM-emulátoros tesztek sikeresek mindhárom indulási móddal, a teljes és részleges képkockák invertálásával, a statisztikai tárolással és a futásidejű Flash-kapuzás/LED-konfiguráció vizsgálatával. A korábbi RTC- és RWX linkerfigyelmeztetések megmaradtak. A módváltások, a sötét kijelzés, a LED elektromos kikapcsolása és a LIVE Flash-írás fizikai tesztje hátravan.
+
+## Órabeállítás hibamező nélkül — 2026-12-10
+
+72. Az óra- és dátumbeállító oldalon a hibamező nem jelenik meg és nem frissül. A hibaállapotok továbbra is változhatnak, és a kezdőlapra visszatérve láthatók. ARM-emulátoron mindhárom indulási móddal sikeres a képernyő és a hibaváltozások tesztje; a Debug build 116 572 B text, 36 B data és 6 952 B BSS.

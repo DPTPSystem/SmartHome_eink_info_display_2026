@@ -4,6 +4,14 @@
 #include "epd_uc8179.h"
 #include "gt911.h"
 #include "stm32f0xx_hal.h"
+#include "statistics_config.h"
+
+typedef enum
+{
+  APP_UI_STATISTICS_OFF = STATISTICS_OFF,
+  APP_UI_STATISTICS_DEMO = STATISTICS_DEMO,
+  APP_UI_STATISTICS_LIVE = STATISTICS_LIVE
+} AppUI_StatisticsMode;
 
 typedef enum
 {
@@ -24,6 +32,8 @@ void AppUI_SetPeripheralError(AppUI_PeripheralError error, bool active);
 void AppUI_SetIndoor(bool valid, float temperature, float humidity);
 void AppUI_SetOutdoor(bool valid, float temperature, float humidity, float voltage);
 void AppUI_StatisticsChanged(void);
+AppUI_StatisticsMode AppUI_GetStatisticsMode(void);
+bool AppUI_IsLedEnabled(void);
 EPD_UC8179_Status AppUI_SetFloor(uint8_t index, bool valid, float temperature);
 EPD_UC8179_Status AppUI_ProcessTouchFrame(
     uint8_t point_count,

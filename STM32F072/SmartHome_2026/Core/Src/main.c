@@ -85,11 +85,9 @@ SPI_HandleTypeDef hspi2;
 /* E-papir kijelzo es GT911 erintopanel */
 static EPD_UC8179 epd_display;
 static GT911_Device touch_panel;
-#if STATISTICS_MODE == STATISTICS_LIVE
 static bool statistics_ready;
 static bool statistics_retry_pending;
 static uint32_t statistics_last_retry;
-#endif
 
 /* nRF24L01 kulso allomas */
 uint8_t RxData[RF_PAYLOAD];
@@ -187,15 +185,16 @@ static bool decode_outdoor_packet(const uint8_t *data, float *temperature,
   return true;
 }
 
-#if STATISTICS_MODE == STATISTICS_LIVE
 static bool update_statistics_clock(const RTC_DateTypeDef *date,
                                     const RTC_TimeTypeDef *time)
 {
   HAL_StatusTypeDef status;
   uint32_t now = HAL_GetTick();
+  if (AppUI_GetStatisticsMode() != APP_UI_STATISTICS_LIVE) return false;
   if (statistics_retry_pending &&
       ((now - statistics_last_retry) < PERIPHERAL_RETRY_MS))
   {
+    AppUI_SetPeripheralError(APP_UI_ERROR_STATISTICS, true);
     return false;
   }
   if (!statistics_ready)
@@ -209,6 +208,10 @@ static bool update_statistics_clock(const RTC_DateTypeDef *date,
       return false;
     }
     statistics_ready = true;
+    if (FlashRead(FlashAddr) != 0xFFFFU)
+    {
+      FlashReadDatas(LastWeekData);
+    }
     AppUI_StatisticsChanged();
   }
   status = Statistics_Advance(date, time);
@@ -220,7 +223,17 @@ static bool update_statistics_clock(const RTC_DateTypeDef *date,
   AppUI_SetPeripheralError(APP_UI_ERROR_STATISTICS, status != HAL_OK);
   return status == HAL_OK;
 }
-#endif
+
+static void set_heartbeat_led_enabled(bool enabled)
+{
+  GPIO_InitTypeDef gpio = {0};
+  gpio.Pin = LED_Pin;
+  gpio.Mode = enabled ? GPIO_MODE_OUTPUT_PP : GPIO_MODE_ANALOG;
+  gpio.Pull = GPIO_NOPULL;
+  gpio.Speed = GPIO_SPEED_FREQ_LOW;
+  if (enabled) HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_Init(LED_GPIO_Port, &gpio);
+}
 
 /* DS18B20 padloszenzorok */
 #if DS18B20_ENABLED_MASK != 0
@@ -303,6 +316,8 @@ int main(void)
   uint32_t last_rtc_poll;
   uint32_t last_touch_poll;
   uint32_t last_led_toggle;
+  bool heartbeat_led_enabled = true;
+  bool statistics_was_live = false;
 
   /* nRF24L01 nyugtazas */
   uint32_t last_nrf_receive = 0U;
@@ -360,14 +375,6 @@ int main(void)
 
   /* AM2320 belso szenzor */
   Am2320_ = am2320_Init(&hi2c1, 0x5C << 1);
-
-  /* Korabbi heti statisztika */
-#if STATISTICS_MODE == STATISTICS_LIVE
-  if(FlashRead(FlashAddr) != 0xFFFF)
-  {
-    FlashReadDatas(LastWeekData);
-  }
-#endif
 
   /* nRF24L01 kulso allomas */
   nrf_ready = NRF24_Init();
@@ -452,15 +459,14 @@ int main(void)
   {
     Error_Handler();
   }
-#if STATISTICS_MODE == STATISTICS_LIVE
-  if (update_statistics_clock(&measurement_date, &measurement_time) && indoor_valid)
+  if (AppUI_GetStatisticsMode() == APP_UI_STATISTICS_LIVE &&
+      update_statistics_clock(&measurement_date, &measurement_time) && indoor_valid)
   {
     if (Statistics_RecordIndoor(Temperature, Humidity))
     {
       AppUI_StatisticsChanged();
     }
   }
-#endif
   if (AppUI_Init(&epd_display, &hrtc) != EPD_UC8179_OK)
   {
     Error_Handler();
@@ -511,24 +517,25 @@ int main(void)
         NewnRFData = 1U;
         SaveFlag = 1U;
         last_nrf_receive = HAL_GetTick();
-#if STATISTICS_MODE == STATISTICS_LIVE
-        RTC_TimeTypeDef sample_time = {0};
-        RTC_DateTypeDef sample_date = {0};
-        float sample_temperature, sample_humidity, sample_voltage;
-        if ((HAL_RTC_GetTime(&hrtc, &sample_time, RTC_FORMAT_BIN) != HAL_OK) ||
-            (HAL_RTC_GetDate(&hrtc, &sample_date, RTC_FORMAT_BIN) != HAL_OK))
+        if (AppUI_GetStatisticsMode() == APP_UI_STATISTICS_LIVE)
         {
-          Error_Handler();
-        }
-        if (update_statistics_clock(&sample_date, &sample_time) &&
-            decode_outdoor_packet(RxData, &sample_temperature, &sample_humidity, &sample_voltage))
-        {
-          if (Statistics_RecordOutdoor(sample_temperature, sample_humidity))
+          RTC_TimeTypeDef sample_time = {0};
+          RTC_DateTypeDef sample_date = {0};
+          float sample_temperature, sample_humidity, sample_voltage;
+          if ((HAL_RTC_GetTime(&hrtc, &sample_time, RTC_FORMAT_BIN) != HAL_OK) ||
+              (HAL_RTC_GetDate(&hrtc, &sample_date, RTC_FORMAT_BIN) != HAL_OK))
           {
-            AppUI_StatisticsChanged();
+            Error_Handler();
+          }
+          if (update_statistics_clock(&sample_date, &sample_time) &&
+              decode_outdoor_packet(RxData, &sample_temperature, &sample_humidity, &sample_voltage))
+          {
+            if (Statistics_RecordOutdoor(sample_temperature, sample_humidity))
+            {
+              AppUI_StatisticsChanged();
+            }
           }
         }
-#endif
         if (!nrf_ack_pending)
         {
           last_nrf_ack = last_nrf_receive - NRF_ACK_INTERVAL_MS;
@@ -611,9 +618,14 @@ int main(void)
       {
         Error_Handler();
       }
-#if STATISTICS_MODE == STATISTICS_LIVE
-      bool statistics_current = update_statistics_clock(&current_date, &current_time);
-#endif
+      bool live = (AppUI_GetStatisticsMode() == APP_UI_STATISTICS_LIVE);
+      bool statistics_current = live && update_statistics_clock(&current_date, &current_time);
+      if (live && !statistics_was_live && statistics_current && indoor_valid &&
+          Statistics_RecordIndoor(Temperature, Humidity))
+      {
+        AppUI_StatisticsChanged();
+      }
+      statistics_was_live = statistics_current;
       if ((current_time.Hours != measurement_time.Hours) ||
           (current_time.Minutes != measurement_time.Minutes) ||
           (current_date.Year != measurement_date.Year) ||
@@ -627,7 +639,6 @@ int main(void)
             am2320_GetTemperatureAndHumidity(&Am2320_, &Temperature, &Humidity) == 0U;
         AppUI_SetIndoor(indoor_valid, Temperature, Humidity);
         AppUI_SetPeripheralError(APP_UI_ERROR_AM2320, !indoor_valid);
-#if STATISTICS_MODE == STATISTICS_LIVE
         if (statistics_current && indoor_valid)
         {
           if (Statistics_RecordIndoor(Temperature, Humidity))
@@ -635,7 +646,6 @@ int main(void)
             AppUI_StatisticsChanged();
           }
         }
-#endif
 
         /* DS18B20 padloszenzorok */
 #if DS18B20_ENABLED_MASK != 0
@@ -661,7 +671,13 @@ int main(void)
       }
     }
     /* Allapotjelzo LED */
-    if ((now - last_led_toggle) >= 200U)
+    if (heartbeat_led_enabled != AppUI_IsLedEnabled())
+    {
+      heartbeat_led_enabled = AppUI_IsLedEnabled();
+      set_heartbeat_led_enabled(heartbeat_led_enabled);
+      last_led_toggle = now;
+    }
+    if (heartbeat_led_enabled && ((now - last_led_toggle) >= 200U))
     {
       last_led_toggle = now;
       HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);

@@ -28,12 +28,15 @@ static EPD_UC8179_Status write_bytes(EPD_UC8179 *display,
   return EPD_UC8179_OK;
 }
 
-static void convert_row_to_panel_polarity(uint8_t *row, uint16_t length)
+static void convert_row_to_panel_polarity(uint8_t *row, uint16_t length, bool inverted)
 {
   /* The renderer uses 1=black; the UC8179 RAM uses 0=black. */
-  for (uint16_t byte_index = 0U; byte_index < length; byte_index++)
+  if (!inverted)
   {
-    row[byte_index] = (uint8_t)~row[byte_index];
+    for (uint16_t byte_index = 0U; byte_index < length; byte_index++)
+    {
+      row[byte_index] = (uint8_t)~row[byte_index];
+    }
   }
 }
 
@@ -96,6 +99,7 @@ EPD_UC8179_Status EPD_UC8179_Init(EPD_UC8179 *display, const EPD_UC8179_Port *po
   display->frame_open = false;
   display->page_background_loaded = false;
   display->partial_mode_initialized = false;
+  display->inverted = false;
   display->page_background = NULL;
   display->frame_background = EPD_UC8179_COLOR_WHITE;
   display->page_background_color = EPD_UC8179_COLOR_WHITE;
@@ -180,6 +184,15 @@ EPD_UC8179_Status EPD_UC8179_Init(EPD_UC8179 *display, const EPD_UC8179_Port *po
   }
 
   display->initialized = true;
+  return EPD_UC8179_OK;
+}
+
+EPD_UC8179_Status EPD_UC8179_SetInverted(EPD_UC8179 *display, bool inverted)
+{
+  if (display == NULL) return EPD_UC8179_INVALID_ARGUMENT;
+  if (!display->initialized) return EPD_UC8179_NOT_INITIALIZED;
+  if (display->frame_open) return EPD_UC8179_INVALID_STATE;
+  display->inverted = inverted;
   return EPD_UC8179_OK;
 }
 
@@ -345,7 +358,7 @@ static EPD_UC8179_Status load_page_background(EPD_UC8179 *display,
   if (!previous_page_loaded)
   {
     memset(row, 0x00U, sizeof(row));
-    convert_row_to_panel_polarity(row, sizeof(row));
+    convert_row_to_panel_polarity(row, sizeof(row), display->inverted);
     status = write_command(display, 0x10U);
     if (status != EPD_UC8179_OK)
     {
@@ -379,7 +392,7 @@ static EPD_UC8179_Status load_page_background(EPD_UC8179 *display,
              &pixels[(uint32_t)screen_y * EPD_ROW_BYTES],
              sizeof(row));
     }
-    convert_row_to_panel_polarity(row, sizeof(row));
+    convert_row_to_panel_polarity(row, sizeof(row), display->inverted);
     status = write_bytes(display, true, row, sizeof(row));
     if (status != EPD_UC8179_OK)
     {
@@ -1234,7 +1247,7 @@ EPD_UC8179_Status EPD_UC8179_Refresh(EPD_UC8179 *display)
         background;
       memset(row, base_color, sizeof(row));
     }
-    convert_row_to_panel_polarity(row, sizeof(row));
+    convert_row_to_panel_polarity(row, sizeof(row), display->inverted);
     status = write_bytes(display, true, row, sizeof(row));
     if (status != EPD_UC8179_OK)
     {
@@ -1256,7 +1269,7 @@ EPD_UC8179_Status EPD_UC8179_Refresh(EPD_UC8179 *display)
       status = EPD_UC8179_INVALID_TEXT;
       goto failed;
     }
-    convert_row_to_panel_polarity(row, sizeof(row));
+    convert_row_to_panel_polarity(row, sizeof(row), display->inverted);
     status = write_bytes(display, true, row, sizeof(row));
     if (status != EPD_UC8179_OK)
     {
@@ -1393,7 +1406,7 @@ EPD_UC8179_Status EPD_UC8179_RefreshPartial(EPD_UC8179 *display)
       status = EPD_UC8179_INVALID_TEXT;
       goto failed;
     }
-    convert_row_to_panel_polarity(&row[window_x / 8U], window_byte_width);
+    convert_row_to_panel_polarity(&row[window_x / 8U], window_byte_width, display->inverted);
     status = write_bytes(display, true, &row[window_x / 8U], window_byte_width);
     if (status != EPD_UC8179_OK)
     {
