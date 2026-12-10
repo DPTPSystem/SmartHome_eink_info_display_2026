@@ -50,14 +50,14 @@ Nem titkolt célom a saját szorakoztatásom mellett a megváltozott világ (202
 
 # Fejlesztési állapot
 
-*Utolsó frissítés: 2026-12-09 · Fejlesztési ág: `nrf-tx-rx`*
+*Utolsó frissítés: 2026-12-10*
 
 - **Hardver:** STM32F072CBT6, 16 KB SRAM, 128 KB Flash; a linker-script 124 KB-ot engedélyez a firmware-nek, az utolsó két 2 KB-os lap adatoknak van fenntartva.
 - **Periféria és érintés:** a CubeMX-ben az I2C1 (PB6/PB7) és az SPI2 (PB10/PB14/PB15) konfigurálva van. A GT911 külön drivere I2C-n, 20 ms-os lekérdezéssel olvassa az érintéseket. Az első lap jobb alsó óragombja megnyitja az óra/dátum beállító lapot; annak alsó gombja menti a változtatásokat és visszatér. A nagy `HH:MM` és numerikus `YYYY-MM-DD` mezők fölötti/alatti érintések növelik/csökkentik a megfelelő óra-, perc-, év-, hónap- vagy napértéket. A változások csak visszatéréskor kerülnek az RTC-be. A második lap egyszínű háttérrel készül, külön teljes képernyős bitmap nélkül. Az INT (PA12) resetkor címet választ, utána felhúzás nélküli bemenet; EXTI-t jelenleg nem használ. Az nRF24L01 SPI2-n induláskor inicializálódik, és a CONFIG/RF_CH regiszterek visszaolvasásával ellenőrzi a kommunikációt.
 - **Kijelző:** a UC8179 driver szöveget és 1 bites bitmapet rajzol. A képkocka 100 bájtos sorbufferrel készül, teljes framebuffer nélkül.
 - **Háttér, frissítés és RTC:** az első lap 800×480-as, 1 bites háttérképe Flash-ben van; a változó mezők fix szélességgel, részleges frissítéssel frissíthetők. Az RTC 32,768 kHz-es LSE kvarcról jár; az óra `HH:MM` formában percenként, a dátum napváltáskor frissül. Az első LSI→LSE átállás megőrzi a korábbi RTC-naptárat. A CubeMX által generált induláskori dátum- és időbeállítás ki lett kapcsolva, hogy ne írja felül az RTC értékeit. A polaritást és a részleges frissítést a projektgazda hardveren ellenőrizte.
 - **Mért idők:** a korábbi tesztben első indulás kb. **3,93 s**, részleges frissítés kb. **520 ms**.
-- **Memória:** az egyetlen háttérkép 48 000 B; a legutóbbi build 106 676 B Flash-t (106 644 B text + 32 B data) és 6 216 B BSS-t használ. A firmware 124 KiB-os keretében 20 300 B marad.
+- **Memória:** az egyetlen háttérkép 48 000 B; a DEMO Debug build 107 412 B Flash-t (107 380 B text + 32 B data) és 5 712 B BSS-t használ. A firmware 124 KiB-os keretében 19 564 B marad.
 - **Hátravan:** a beállító oldal hardveres próbája, a szenzorok és drivereik integrálása, valamint a további oldalak.
 
 ## Szenzorok megjelenítése
@@ -66,7 +66,7 @@ Az AM2320 belső hőmérsékletét és páratartalmát induláskor és percenké
 
 Az nRF-adatcsomag fogadását és a kijelző frissítését a projektgazda hardveren sikeresen ellenőrizte.
 
-A kezdőlap érintőgombjai a jobb alsó sarokban vannak: az első az óra/dátum beállítását nyitja meg, a másodiknak még nincs funkciója. A megjelenítési és érintési koordináták az `app_ui.c` elején lévő elnevezett konstansokban módosíthatók. A gépházi hőmérséklet, páratartalom és akkufeszültség külön adatforrásra vár, ezért egyelőre `--` látható.
+A kezdőlap érintőgombjai a jobb alsó sarokban vannak: az első az óra/dátum beállítását, a második a részletes statisztikát nyitja meg. A megjelenítési és érintési koordináták az `app_ui.c` elején lévő elnevezett konstansokban módosíthatók. A gépházi hőmérséklet, páratartalom és akkufeszültség külön adatforrásra vár, ezért egyelőre `--` látható.
 
 A bal oldali hibamező az összes aktív perifériahibát egymás alatt, hiba nélkül a `NINCS HIBA` feliratot mutatja. Ötnél több hibánál kisebb betűméretet használ. Az nRF és a GT911 hibája nem állítja le a főprogramot: az inicializálásuk 5 másodpercenként ismétlődik. Az adás-, vétel- és érintésolvasási hibák a következő sikeres megfelelő műveletkor törlődnek. Az AM2320 és az engedélyezett DS18B20 érzékelők állapota a következő méréskor frissül. Az RTC, a kijelző vagy a vezérlő alapvető perifériáinak hibájánál továbbra is a LED-es hibajelzés lép működésbe.
 
@@ -78,9 +78,25 @@ Az utolsó két lap címe `0x0801F000–0x0801FFFF`. A program a legutóbbi 31 n
 
 Az aktuális nap állapota óránként folytatólagos naplóba kerül. Napváltáskor a program a másik lapra írja az új állapotot, és csak teljes írás után tekinti érvényesnek. Újraindításkor az ellenőrzőösszeggel védett utolsó érvényes állapot áll helyre; az utolsó órában még nem mentett mérések elveszhetnek. A régi, első 70 bájtos heti adatterület változatlanul megőrződik, de hiányzó hónap és év miatt nem keveredik automatikusan az új statisztikába.
 
-Ismeretlen foglalt terület, Flash-hiba vagy napra visszafelé állított RTC esetén a statisztika leáll és `STAT ERROR` jelenik meg; a többi funkció tovább fut. Az RTC-t a legutóbb tárolt napra vagy későbbre kell állítani. A statisztika megjelenítése még nincs bekötve. A `FlashErase` és a teljes Flash-törlést végző firmware-programozás a mentett adatokat is törölheti.
+Ismeretlen foglalt terület, Flash-hiba vagy napra visszafelé állított RTC esetén a statisztika leáll és `STAT ERROR` jelenik meg; a többi funkció tovább fut. Az RTC-t a legutóbb tárolt napra vagy későbbre kell állítani. A `FlashErase` és a teljes Flash-törlést végző firmware-programozás a mentett adatokat is törölheti.
 
-A `tests\statistics_test.c` teszt ARM GCC-vel és a Python `unicorn` csomaggal futtatható: `python tests\run_statistics_test.py --toolchain <ARM-GCC-bin>`.
+### Diagram és üzemmód
+
+A kezdőlapon a felső diagram a hőmérsékletet, az alsó a páratartalmat mutatja. A 31 naptári nap balról jobbra halad; a folytonos oszlop a külső, a pontozott a belső napi minimum–maximum tartomány. A hiányzó adat helye üres; a hőmérséklet skálája az adatokhoz igazodik, a páratartalomé 0–100%. A diagram soronként készül, külön képpuffer nélkül.
+
+A második kezdőlapi gomb a részletes statisztikai oldalra vezet. Az oldal nagyobb diagramokat, sűrűbb skálázást és minden naphoz dátumjelölést mutat; a bal felső óra tovább frissül. A jobb alsó `<` gombbal lehet visszatérni. OFF módban a lap jelzi, hogy a statisztika ki van kapcsolva.
+
+[Kezdőlapi diagram előnézete](./IMG/statistika.png) · [Részletes oldal előnézete](./IMG/statistika_nagy.png)
+
+A `Core\Inc\statistics_config.h` fájlban egyetlen `STATISTICS_MODE` definícióval választható:
+
+- `STATISTICS_OFF`: nincs diagram, gyűjtés vagy statisztikai Flash-hozzáférés.
+- `STATISTICS_DEMO` **(alapértelmezett)**: a `Core\Inc\statistics_demo.h` 31 napi mintaadata látszik `TESZT` jelöléssel. A gyűjtés és a statisztikai Flash-olvasás/írás ki van kapcsolva.
+- `STATISTICS_LIVE`: a valódi mérések gyűjtése, mentése és megjelenítése aktív. Az új szélsőértékek és a napváltás frissítik a diagramot.
+
+Az üzemmód módosítása után újra kell fordítani a firmware-t. A DEMO mód futás közben nem törli a korábbi adatokat, de a firmware feltöltőprogramjában külön ügyelni kell arra, hogy ne teljes Flash-törlést válasszunk.
+
+Az ARM GCC és a Python `unicorn` csomag telepítése után a tárolás és a diagram tesztelhető: `python tests\run_statistics_test.py --toolchain <ARM-GCC-bin>` és `python tests\run_statistics_graph_test.py --toolchain <ARM-GCC-bin>`. Utóbbinál a `--mode live`, `--mode demo` vagy `--mode off` választja a tesztelt UI-üzemmódot; `--detail-preview <fájlnév.png>` a részletes oldal helyi előnézetét menti.
 
 ## Fordítás és hibakeresés VS Code-ban
 

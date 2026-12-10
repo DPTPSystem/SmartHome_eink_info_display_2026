@@ -1,0 +1,281 @@
+#include "statistics_graph.h"
+#include "statistics_demo.h"
+#include "statistics_config.h"
+#include "app_ui.h"
+#include <string.h>
+
+volatile int test_result;
+static EPD_UC8179 display;
+static uint8_t row[EPD_UC8179_WIDTH / 8U];
+static uint8_t command;
+static unsigned windows, sent_rows, full_rows;
+static unsigned graph_refreshes;
+static unsigned all_refreshes;
+static uint8_t last_window[9];
+static bool capture_screen;
+static unsigned screen_row;
+static bool clear_row_ok, full_graph_ok;
+static RTC_TimeTypeDef now_time;
+static RTC_DateTypeDef now_date;
+
+const Statistics_Day *Statistics_GetDays(void) { return statistics_demo; }
+void Error_Handler(void) { test_result = -1; for (;;) {} }
+HAL_StatusTypeDef HAL_RTC_GetTime(RTC_HandleTypeDef *rtc, RTC_TimeTypeDef *time, uint32_t format)
+{ (void)rtc; (void)format; *time = now_time; return HAL_OK; }
+HAL_StatusTypeDef HAL_RTC_GetDate(RTC_HandleTypeDef *rtc, RTC_DateTypeDef *date, uint32_t format)
+{ (void)rtc; (void)format; *date = now_date; return HAL_OK; }
+HAL_StatusTypeDef HAL_RTC_SetTime(RTC_HandleTypeDef *rtc, RTC_TimeTypeDef *time, uint32_t format)
+{ (void)rtc; (void)format; now_time = *time; return HAL_OK; }
+HAL_StatusTypeDef HAL_RTC_SetDate(RTC_HandleTypeDef *rtc, RTC_DateTypeDef *date, uint32_t format)
+{ (void)rtc; (void)format; now_date = *date; return HAL_OK; }
+
+#define CHECK(expr) do { if (!(expr)) { test_result = __LINE__; return; } } while (0)
+
+__attribute__((noinline)) void capture_preview(const uint8_t *pixels, uint16_t y)
+{
+  (void)pixels;
+  (void)y;
+  __asm volatile ("" ::: "memory");
+}
+
+__attribute__((noinline)) void capture_detail_screen(const uint8_t *pixels, uint16_t y)
+{
+  (void)pixels;
+  (void)y;
+  __asm volatile ("" ::: "memory");
+}
+
+static bool write_port(void *context, bool data, const uint8_t *bytes, uint16_t length)
+{
+  (void)context;
+  if (!data)
+  {
+    command = bytes[0];
+    if (command == 0x13U) all_refreshes++;
+    if (command == 0x13U && display.row_renderer != NULL) graph_refreshes++;
+  }
+  else if (command == 0x90U && length == 9U)
+  {
+    memcpy(last_window, bytes, sizeof(last_window));
+    if (bytes[0] == 1U && bytes[1] == 144U && bytes[2] == 3U && bytes[3] == 23U &&
+        bytes[4] == 0U && bytes[5] == 11U && bytes[6] == 0U && bytes[7] == 228U)
+      windows++;
+  }
+  else if (command == 0x13U && length == 49U)
+  {
+    if (sent_rows == 220U - STAT_GRAPH_Y)
+      clear_row_ok = bytes[0] == 0x0FU && bytes[48] == 0xF8U;
+    sent_rows++;
+  }
+  else if (command == 0x13U && length == EPD_UC8179_WIDTH / 8U)
+  {
+    if (capture_screen) capture_detail_screen(bytes, (uint16_t)screen_row++);
+    if (full_rows == 12U) full_graph_ok = bytes[51] != 0xFFU;
+    full_rows++;
+  }
+  return true;
+}
+
+static bool not_busy(void *context) { (void)context; return false; }
+static void delay(void *context, uint32_t milliseconds) { (void)context; (void)milliseconds; }
+static void noop_row(void *context, uint8_t *pixels, uint16_t y)
+{ (void)context; (void)pixels; (void)y; }
+
+static bool pixel(uint16_t x)
+{
+  return (row[x / 8U] & (0x80U >> (x % 8U))) != 0U;
+}
+
+static void render(uint16_t y, uint8_t initial)
+{
+  memset(row, initial, sizeof(row));
+  display.row_renderer(display.row_context, row, y);
+}
+
+static bool column_has_bar(uint16_t x)
+{
+  for (uint16_t y = 43U; y < 102U; y++)
+  {
+    if (y == 72U) continue;
+    render(y, 0U);
+    if (pixel(x)) return true;
+  }
+  return false;
+}
+
+static void run_ui_tests(void)
+{
+  static RTC_HandleTypeDef rtc;
+  GT911_TouchPoint points[GT911_MAX_TOUCHES] = {{0}};
+  memset(&display, 0, sizeof(display));
+  display.initialized = true;
+  display.port.write = write_port;
+  display.port.is_busy = not_busy;
+  display.port.delay_ms = delay;
+  now_time.Hours = 10U; now_time.Minutes = 30U;
+  now_date.Year = 26U; now_date.Month = 12U; now_date.Date = 10U;
+  now_date.WeekDay = RTC_WEEKDAY_THURSDAY;
+  graph_refreshes = 0U;
+  CHECK(AppUI_Init(&display, &rtc) == EPD_UC8179_OK);
+#if STATISTICS_MODE == STATISTICS_LIVE
+  CHECK(graph_refreshes == 1U);
+  CHECK(AppUI_Update() == EPD_UC8179_OK && graph_refreshes == 1U);
+  AppUI_StatisticsChanged();
+  CHECK(AppUI_Update() == EPD_UC8179_OK && graph_refreshes == 2U);
+  CHECK(AppUI_Update() == EPD_UC8179_OK && graph_refreshes == 2U);
+  now_date.Date = 11U; now_date.WeekDay = RTC_WEEKDAY_FRIDAY;
+  CHECK(AppUI_Update() == EPD_UC8179_OK && graph_refreshes == 3U);
+  points[0].x = 700U; points[0].y = 420U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  AppUI_StatisticsChanged();
+  CHECK(AppUI_Update() == EPD_UC8179_OK && graph_refreshes == 3U);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 770U; points[0].y = 440U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(graph_refreshes == 4U);
+  CHECK(AppUI_Update() == EPD_UC8179_OK && graph_refreshes == 4U);
+
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 750U; points[0].y = 420U;
+  capture_screen = true;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  capture_screen = false;
+  CHECK(screen_row == EPD_UC8179_HEIGHT && graph_refreshes == 5U);
+  now_time.Minutes++;
+  CHECK(AppUI_Update() == EPD_UC8179_OK && graph_refreshes == 5U);
+  CHECK(last_window[0] == 0U && last_window[1] == 40U &&
+        last_window[2] == 0U && last_window[3] == 183U &&
+        last_window[5] == 12U && last_window[7] == 43U);
+  unsigned before_error = all_refreshes;
+  AppUI_SetPeripheralError(APP_UI_ERROR_NRF_RX, true);
+  CHECK(AppUI_Update() == EPD_UC8179_OK && all_refreshes == before_error);
+  AppUI_StatisticsChanged();
+  CHECK(AppUI_Update() == EPD_UC8179_OK && graph_refreshes == 6U);
+  CHECK(last_window[4] == 0U && last_window[5] == 52U &&
+        last_window[6] == 1U && last_window[7] == 167U);
+  now_date.Date++;
+  CHECK(AppUI_Update() == EPD_UC8179_OK && graph_refreshes == 7U);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 770U; points[0].y = 450U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(graph_refreshes == 8U);
+#else
+#if STATISTICS_MODE == STATISTICS_DEMO
+  CHECK(graph_refreshes == 1U);
+#else
+  CHECK(graph_refreshes == 0U);
+#endif
+  points[0].x = 750U; points[0].y = 420U;
+  capture_screen = true;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  capture_screen = false;
+  CHECK(screen_row == EPD_UC8179_HEIGHT);
+#if STATISTICS_MODE == STATISTICS_DEMO
+  CHECK(graph_refreshes == 2U);
+#else
+  CHECK(graph_refreshes == 0U);
+#endif
+  now_time.Minutes++;
+  CHECK(AppUI_Update() == EPD_UC8179_OK);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 770U; points[0].y = 450U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+#endif
+}
+
+static void run_tests(void)
+{
+  RTC_DateTypeDef date = {0};
+  Statistics_Day sparse[STATISTICS_DAYS] = {0};
+  display.initialized = true;
+  display.page_background_loaded = true;
+  display.page_background_color = EPD_UC8179_COLOR_BLACK;
+  display.partial_mode_initialized = true;
+  display.port.write = write_port;
+  display.port.is_busy = not_busy;
+  display.port.delay_ms = delay;
+
+  date.Year = 26U; date.Month = 12U; date.Date = 10U;
+  CHECK(EPD_UC8179_BeginFrame(&display, EPD_UC8179_COLOR_WHITE) == EPD_UC8179_OK);
+  CHECK(EPD_UC8179_DrawRows(&display, 799U, 0U, 2U, 1U, NULL, NULL) == EPD_UC8179_INVALID_ARGUMENT);
+  CHECK(EPD_UC8179_DrawRows(&display, 799U, 0U, 2U, 1U, noop_row, NULL) == EPD_UC8179_OUT_OF_BOUNDS);
+  CHECK(StatisticsGraph_Queue(&display, statistics_demo, &date, true) == EPD_UC8179_OK);
+  CHECK(EPD_UC8179_DrawRows(&display, 0U, 0U, 1U, 1U, display.row_renderer, NULL) == EPD_UC8179_QUEUE_FULL);
+  CHECK(StatisticsGraph_Queue(&display, NULL, &date, false) == EPD_UC8179_QUEUE_FULL);
+  CHECK(display.row_x == STAT_GRAPH_X && display.row_width == STAT_GRAPH_WIDTH);
+  for (uint8_t i = 0U; i < STATISTICS_DAYS; i++)
+  {
+    CHECK(column_has_bar((uint16_t)(443U + 11U * i)));
+    CHECK(column_has_bar((uint16_t)(448U + 11U * i)));
+  }
+  for (uint16_t y = STAT_GRAPH_Y; y < STAT_GRAPH_Y + STAT_GRAPH_HEIGHT; y++)
+  {
+    render(y, 0U);
+    capture_preview(row, y);
+    render(y, 0xFFU);
+    for (uint16_t x = 0U; x < STAT_GRAPH_X; x++) CHECK(pixel(x));
+    for (uint16_t x = STAT_GRAPH_X + STAT_GRAPH_WIDTH; x < EPD_UC8179_WIDTH; x++) CHECK(pixel(x));
+  }
+  CHECK(EPD_UC8179_RefreshPartial(&display) == EPD_UC8179_OK);
+  CHECK(windows == 2U && sent_rows == STAT_GRAPH_HEIGHT && clear_row_ok);
+  CHECK(EPD_UC8179_BeginFrame(&display, EPD_UC8179_COLOR_WHITE) == EPD_UC8179_OK);
+  CHECK(StatisticsGraph_QueueDetail(&display, statistics_demo, &date, true) == EPD_UC8179_OK);
+  CHECK(display.row_x == STAT_GRAPH_DETAIL_X && display.row_y == STAT_GRAPH_DETAIL_Y);
+  CHECK(display.row_width == STAT_GRAPH_DETAIL_WIDTH && display.row_height == STAT_GRAPH_DETAIL_HEIGHT);
+  for (uint16_t y = STAT_GRAPH_DETAIL_Y; y < STAT_GRAPH_DETAIL_Y + STAT_GRAPH_DETAIL_HEIGHT; y++)
+  {
+    render(y, 0xFFU);
+    for (uint16_t x = 0U; x < STAT_GRAPH_DETAIL_X; x++) CHECK(pixel(x));
+    for (uint16_t x = STAT_GRAPH_DETAIL_X + STAT_GRAPH_DETAIL_WIDTH; x < EPD_UC8179_WIDTH; x++) CHECK(pixel(x));
+  }
+  for (uint8_t i = 0U; i < STATISTICS_DAYS; i++)
+  {
+    int temp = (statistics_demo[i].outdoor_high + statistics_demo[i].outdoor_low) / 2;
+    uint16_t y = (uint16_t)(218 - ((temp + 10) * 142 + 20) / 40);
+    render(y, 0U);
+    CHECK(pixel((uint16_t)(48U + 24U * i)));
+  }
+  CHECK(EPD_UC8179_RefreshPartial(&display) == EPD_UC8179_OK);
+  CHECK(EPD_UC8179_BeginFrame(&display, EPD_UC8179_COLOR_WHITE) == EPD_UC8179_OK);
+  CHECK(StatisticsGraph_Queue(&display, statistics_demo, &date, true) == EPD_UC8179_OK);
+  display.page_background_loaded = false;
+  full_rows = 0U;
+  CHECK(EPD_UC8179_Refresh(&display) == EPD_UC8179_OK);
+  CHECK(full_rows == EPD_UC8179_HEIGHT && full_graph_ok);
+  display.page_background_loaded = true;
+  display.partial_mode_initialized = true;
+
+  /* Gyurutombben nem idorendben tarolt, evvaltaskori es hianyzo napok. */
+  date.Year = 27U; date.Month = 1U; date.Date = 1U;
+  sparse[23] = (Statistics_Day){26,12,31,STATISTICS_OUTDOOR_VALID,10,-10,80,40,0,0,0,0};
+  sparse[3] = (Statistics_Day){27,1,1,STATISTICS_OUTDOOR_VALID,20,0,70,30,0,0,0,0};
+  CHECK(EPD_UC8179_BeginFrame(&display, EPD_UC8179_COLOR_WHITE) == EPD_UC8179_OK);
+  CHECK(StatisticsGraph_Queue(&display, sparse, &date, false) == EPD_UC8179_OK);
+  CHECK(!column_has_bar(443U));
+  CHECK(column_has_bar(443U + 29U * 11U));
+  CHECK(column_has_bar(443U + 30U * 11U));
+  render(52U, 0U); CHECK(!pixel(443U + 29U * 11U) && pixel(443U + 30U * 11U));
+  render(100U, 0U); CHECK(pixel(443U + 29U * 11U) && !pixel(443U + 30U * 11U));
+  CHECK(EPD_UC8179_RefreshPartial(&display) == EPD_UC8179_OK);
+
+  date.Year = 24U; date.Month = 3U; date.Date = 1U;
+  memset(sparse, 0, sizeof(sparse));
+  sparse[0] = (Statistics_Day){24,2,29,STATISTICS_INDOOR_VALID,21,21,50,50,0,0,0,0};
+  sparse[0].indoor_high = 21; sparse[0].indoor_low = 21;
+  sparse[0].indoor_humidity_high = 50; sparse[0].indoor_humidity_low = 50;
+  CHECK(EPD_UC8179_BeginFrame(&display, EPD_UC8179_COLOR_WHITE) == EPD_UC8179_OK);
+  CHECK(StatisticsGraph_Queue(&display, sparse, &date, false) == EPD_UC8179_OK);
+  CHECK(column_has_bar(448U + 29U * 11U));
+  CHECK(EPD_UC8179_RefreshPartial(&display) == EPD_UC8179_OK);
+  sparse[0].indoor_humidity_high = 101U;
+  CHECK(EPD_UC8179_BeginFrame(&display, EPD_UC8179_COLOR_WHITE) == EPD_UC8179_OK);
+  CHECK(StatisticsGraph_Queue(&display, sparse, &date, false) == EPD_UC8179_INVALID_NUMBER);
+  date.Year = 25U; date.Month = 2U; date.Date = 29U;
+  CHECK(StatisticsGraph_Queue(&display, sparse, &date, false) == EPD_UC8179_INVALID_ARGUMENT);
+  run_ui_tests();
+  if (test_result != 0) return;
+  test_result = 1;
+}
+
+void test_done(void) { for (;;) {} }
+int main(void) { run_tests(); test_done(); return 0; }

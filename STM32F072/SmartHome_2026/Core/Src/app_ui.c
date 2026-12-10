@@ -1,6 +1,13 @@
 #include "main.h"
 #include "app_ui.h"
 #include "bg800x480_1bit.h"
+#include "statistics_config.h"
+#if STATISTICS_MODE != STATISTICS_OFF
+#include "statistics_graph.h"
+#endif
+#if STATISTICS_MODE == STATISTICS_DEMO
+#include "statistics_demo.h"
+#endif
 
 /* Kezdolap: ora es datum */
 #define HOME_TIME_X             40U
@@ -57,7 +64,7 @@
 #define HOME_FLOOR_Y            444U
 #define HOME_FLOOR_WIDTH        60U
 
-/* Kezdolap: 1. gomb ora/datum, 2. gomb egyelore funkcio nelkul */
+/* Kezdolap: 1. gomb ora/datum, 2. gomb statisztika */
 #define HOME_CLOCK_BUTTON_X_MIN 674U
 #define HOME_CLOCK_BUTTON_X_MAX 730U
 #define HOME_CLOCK_BUTTON_Y_MIN 402U
@@ -66,6 +73,19 @@
 #define HOME_BUTTON_2_X_MAX     789U
 #define HOME_BUTTON_2_Y_MIN     402U
 #define HOME_BUTTON_2_Y_MAX     464U
+
+/* Reszletes statisztika: fejlec, ora es visszagomb */
+#define DETAIL_TITLE_X          230U
+#define DETAIL_TITLE_Y          12U
+#define DETAIL_LEGEND_X         400U
+#define DETAIL_LEGEND_Y         16U
+#define DETAIL_DEMO_X           720U
+#define DETAIL_BACK_X           770U
+#define DETAIL_BACK_Y           444U
+#define DETAIL_BACK_X_MIN       750U
+#define DETAIL_BACK_X_MAX       795U
+#define DETAIL_BACK_Y_MIN       430U
+#define DETAIL_BACK_Y_MAX       475U
 
 /* Ora/datum beallito lap: mezok es feliratok */
 #define SETTINGS_TIME_X         205U
@@ -164,6 +184,9 @@ static struct
   float outdoor_voltage;
 } measurements;
 static bool measurements_dirty;
+#if STATISTICS_MODE == STATISTICS_LIVE
+static bool statistics_dirty;
+#endif
 static struct
 {
   bool valid;
@@ -180,7 +203,8 @@ static const uint16_t floor_x[] =
 typedef enum
 {
   APP_PAGE_HOME = 0,
-  APP_PAGE_CLOCK_SETTINGS
+  APP_PAGE_CLOCK_SETTINGS,
+  APP_PAGE_STATISTICS
 } AppPage;
 
 typedef enum
@@ -433,6 +457,24 @@ static EPD_UC8179_Status draw_error_status(void)
                                   EPD_UC8179_COLOR_BLACK);
 }
 
+#if STATISTICS_MODE != STATISTICS_OFF
+static EPD_UC8179_Status draw_statistics(const RTC_DateTypeDef *date, bool detail)
+{
+#if STATISTICS_MODE == STATISTICS_DEMO
+  RTC_DateTypeDef demo_date = {0};
+  (void)date;
+  demo_date.Year = statistics_demo[STATISTICS_DAYS - 1U].year;
+  demo_date.Month = statistics_demo[STATISTICS_DAYS - 1U].month;
+  demo_date.Date = statistics_demo[STATISTICS_DAYS - 1U].day;
+  return detail ? StatisticsGraph_QueueDetail(epd_display, statistics_demo, &demo_date, true) :
+                  StatisticsGraph_Queue(epd_display, statistics_demo, &demo_date, true);
+#else
+  return detail ? StatisticsGraph_QueueDetail(epd_display, Statistics_GetDays(), date, false) :
+                  StatisticsGraph_Queue(epd_display, Statistics_GetDays(), date, false);
+#endif
+}
+#endif
+
 static EPD_UC8179_Status refresh_error_status(void)
 {
   EPD_UC8179_Status status =
@@ -536,6 +578,18 @@ static EPD_UC8179_Status update_clock_display(void)
     measurements_dirty = false;
     error_dirty = false;
   }
+#if STATISTICS_MODE == STATISTICS_LIVE
+  if (statistics_dirty || refresh_date)
+  {
+    status = EPD_UC8179_BeginFrame(epd_display, EPD_UC8179_COLOR_WHITE);
+    if (status != EPD_UC8179_OK) return status;
+    status = draw_statistics(&current_date, false);
+    if (status != EPD_UC8179_OK) return status;
+    status = EPD_UC8179_RefreshPartial(epd_display);
+    if (status != EPD_UC8179_OK) return status;
+    statistics_dirty = false;
+  }
+#endif
   if (floor_dirty)
   {
     status = EPD_UC8179_BeginFrame(epd_display, EPD_UC8179_COLOR_WHITE);
@@ -805,6 +859,13 @@ static EPD_UC8179_Status draw_first_page(void)
     return status;
   }
 
+#if STATISTICS_MODE != STATISTICS_OFF
+  status = draw_statistics(&current_date, false);
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+#endif
   status = EPD_UC8179_DrawTextField(epd_display,
                                     time_text,
                                     HOME_TIME_X,
@@ -867,8 +928,98 @@ static EPD_UC8179_Status draw_first_page(void)
     measurements_dirty = false;
     floor_dirty = false;
     error_dirty = false;
+#if STATISTICS_MODE == STATISTICS_LIVE
+    statistics_dirty = false;
+#endif
   }
   return status;
+}
+
+static EPD_UC8179_Status draw_detail_clock(const RTC_TimeTypeDef *time)
+{
+  char text[6];
+  format_time_text(text, time);
+  return EPD_UC8179_DrawTextField(epd_display, text, HOME_TIME_X, HOME_TIME_Y,
+                                   HOME_TIME_WIDTH, EPD_UC8179_TEXT_SIZE_32,
+                                   EPD_UC8179_COLOR_BLACK);
+}
+
+static EPD_UC8179_Status draw_statistics_page(void)
+{
+  RTC_TimeTypeDef time = {0};
+  RTC_DateTypeDef date = {0};
+  EPD_UC8179_Status status;
+  read_current_rtc(&time, &date);
+  status = EPD_UC8179_SetSolidPageBackground(epd_display, EPD_UC8179_COLOR_WHITE);
+  if (status != EPD_UC8179_OK) return status;
+  status = EPD_UC8179_BeginFrame(epd_display, EPD_UC8179_COLOR_WHITE);
+  if (status != EPD_UC8179_OK) return status;
+  status = draw_detail_clock(&time);
+  if (status != EPD_UC8179_OK) return status;
+  status = EPD_UC8179_DrawText(epd_display, "STATISZTIKA", DETAIL_TITLE_X,
+                               DETAIL_TITLE_Y, EPD_UC8179_TEXT_SIZE_16,
+                               EPD_UC8179_COLOR_BLACK);
+  if (status != EPD_UC8179_OK) return status;
+  status = EPD_UC8179_DrawText(epd_display, "<", DETAIL_BACK_X, DETAIL_BACK_Y,
+                               EPD_UC8179_TEXT_SIZE_32, EPD_UC8179_COLOR_BLACK);
+  if (status != EPD_UC8179_OK) return status;
+#if STATISTICS_MODE != STATISTICS_OFF
+  status = EPD_UC8179_DrawText(epd_display, "KULSO: FOLYTONOS  BELSO: PONTOZOTT",
+                               DETAIL_LEGEND_X, DETAIL_LEGEND_Y,
+                               EPD_UC8179_TEXT_SIZE_8, EPD_UC8179_COLOR_BLACK);
+  if (status != EPD_UC8179_OK) return status;
+#if STATISTICS_MODE == STATISTICS_DEMO
+  status = EPD_UC8179_DrawText(epd_display, "TESZT", DETAIL_DEMO_X, DETAIL_TITLE_Y,
+                               EPD_UC8179_TEXT_SIZE_16, EPD_UC8179_COLOR_BLACK);
+  if (status != EPD_UC8179_OK) return status;
+#endif
+  status = draw_statistics(&date, true);
+#else
+  status = EPD_UC8179_DrawText(epd_display, "STATISZTIKA KIKAPCSOLVA", 250U, 200U,
+                               EPD_UC8179_TEXT_SIZE_16, EPD_UC8179_COLOR_BLACK);
+#endif
+  if (status != EPD_UC8179_OK) return status;
+  status = EPD_UC8179_Refresh(epd_display);
+  if (status == EPD_UC8179_OK)
+  {
+    remember_displayed_rtc(&time, &date);
+#if STATISTICS_MODE == STATISTICS_LIVE
+    statistics_dirty = false;
+#endif
+  }
+  return status;
+}
+
+static EPD_UC8179_Status update_statistics_page(void)
+{
+  RTC_TimeTypeDef time = {0};
+  RTC_DateTypeDef date = {0};
+  EPD_UC8179_Status status;
+  read_current_rtc(&time, &date);
+  if (time.Hours != displayed_hour || time.Minutes != displayed_minute)
+  {
+    status = EPD_UC8179_BeginFrame(epd_display, EPD_UC8179_COLOR_WHITE);
+    if (status != EPD_UC8179_OK) return status;
+    status = draw_detail_clock(&time);
+    if (status != EPD_UC8179_OK) return status;
+    status = EPD_UC8179_RefreshPartial(epd_display);
+    if (status != EPD_UC8179_OK) return status;
+  }
+#if STATISTICS_MODE == STATISTICS_LIVE
+  if (statistics_dirty || date.Year != displayed_year ||
+      date.Month != displayed_month || date.Date != displayed_date)
+  {
+    status = EPD_UC8179_BeginFrame(epd_display, EPD_UC8179_COLOR_WHITE);
+    if (status != EPD_UC8179_OK) return status;
+    status = draw_statistics(&date, true);
+    if (status != EPD_UC8179_OK) return status;
+    status = EPD_UC8179_RefreshPartial(epd_display);
+    if (status != EPD_UC8179_OK) return status;
+    statistics_dirty = false;
+  }
+#endif
+  remember_displayed_rtc(&time, &date);
+  return EPD_UC8179_OK;
 }
 
 static SettingsField settings_field_for_touch(const GT911_TouchPoint *point,
@@ -1217,6 +1368,20 @@ static EPD_UC8179_Status process_touch_frame(
     {
       return open_settings_page();
     }
+    if ((current_page == APP_PAGE_HOME) &&
+        (point->x >= HOME_BUTTON_2_X_MIN) && (point->x <= HOME_BUTTON_2_X_MAX) &&
+        (point->y >= HOME_BUTTON_2_Y_MIN) && (point->y <= HOME_BUTTON_2_Y_MAX))
+    {
+      current_page = APP_PAGE_STATISTICS;
+      return draw_statistics_page();
+    }
+    if ((current_page == APP_PAGE_STATISTICS) &&
+        (point->x >= DETAIL_BACK_X_MIN) && (point->x <= DETAIL_BACK_X_MAX) &&
+        (point->y >= DETAIL_BACK_Y_MIN) && (point->y <= DETAIL_BACK_Y_MAX))
+    {
+      current_page = APP_PAGE_HOME;
+      return draw_first_page();
+    }
     if ((current_page == APP_PAGE_CLOCK_SETTINGS) &&
         (point->x >= SETTINGS_BACK_X_MIN) && (point->x <= SETTINGS_BACK_X_MAX) &&
         (point->y >= SETTINGS_BACK_Y_MIN) && (point->y <= SETTINGS_BACK_Y_MAX))
@@ -1269,6 +1434,13 @@ void AppUI_SetPeripheralError(AppUI_PeripheralError error, bool active)
   }
 }
 
+void AppUI_StatisticsChanged(void)
+{
+#if STATISTICS_MODE == STATISTICS_LIVE
+  statistics_dirty = true;
+#endif
+}
+
 void AppUI_SetIndoor(bool valid, float temperature, float humidity)
 {
   measurements.indoor_valid = valid;
@@ -1312,13 +1484,18 @@ EPD_UC8179_Status AppUI_Update(void)
   {
     status = update_clock_display();
   }
-  else
+  else if (current_page == APP_PAGE_CLOCK_SETTINGS)
   {
     status = update_settings_page();
+  }
+  else
+  {
+    status = update_statistics_page();
   }
   if (status != EPD_UC8179_OK)
   {
     return status;
   }
-  return error_dirty ? refresh_error_status() : EPD_UC8179_OK;
+  return (error_dirty && current_page != APP_PAGE_STATISTICS) ?
+         refresh_error_status() : EPD_UC8179_OK;
 }

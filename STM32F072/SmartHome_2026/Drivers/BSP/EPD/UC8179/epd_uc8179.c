@@ -101,6 +101,7 @@ EPD_UC8179_Status EPD_UC8179_Init(EPD_UC8179 *display, const EPD_UC8179_Port *po
   display->page_background_color = EPD_UC8179_COLOR_WHITE;
   display->frame_item_count = 0U;
   display->frame_bitmap_count = 0U;
+  display->row_renderer = NULL;
 
   display->port.set_reset(display->port.context, false);
   display->port.delay_ms(display->port.context, 10U);
@@ -835,6 +836,11 @@ static bool render_frame_row(EPD_UC8179 *display, uint8_t *buffer, uint16_t y)
   {
     draw_bitmap_item_row(buffer, &display->frame_bitmaps[bitmap_index], y);
   }
+  if ((display->row_renderer != NULL) && (y >= display->row_y) &&
+      ((uint32_t)y < (uint32_t)display->row_y + display->row_height))
+  {
+    display->row_renderer(display->row_context, buffer, y);
+  }
   for (uint8_t item_index = 0U; item_index < display->frame_item_count; item_index++)
   {
     if (!draw_text_item_row(buffer, &display->frame_items[item_index], y))
@@ -865,6 +871,11 @@ static bool render_page_row(EPD_UC8179 *display, uint8_t *buffer, uint16_t y)
        bitmap_index++)
   {
     draw_bitmap_item_row(buffer, &display->frame_bitmaps[bitmap_index], y);
+  }
+  if ((display->row_renderer != NULL) && (y >= display->row_y) &&
+      ((uint32_t)y < (uint32_t)display->row_y + display->row_height))
+  {
+    display->row_renderer(display->row_context, buffer, y);
   }
   for (uint8_t item_index = 0U; item_index < display->frame_item_count; item_index++)
   {
@@ -954,7 +965,30 @@ EPD_UC8179_Status EPD_UC8179_BeginFrame(EPD_UC8179 *display, EPD_UC8179_Color ba
   display->frame_background = background;
   display->frame_item_count = 0U;
   display->frame_bitmap_count = 0U;
+  display->row_renderer = NULL;
   display->frame_open = true;
+  return EPD_UC8179_OK;
+}
+
+EPD_UC8179_Status EPD_UC8179_DrawRows(EPD_UC8179 *display,
+                                      uint16_t x, uint16_t y,
+                                      uint16_t width, uint16_t height,
+                                      EPD_UC8179_RowRenderer renderer,
+                                      void *context)
+{
+  if ((display == NULL) || (renderer == NULL) || (width == 0U) || (height == 0U))
+    return EPD_UC8179_INVALID_ARGUMENT;
+  if (!display->initialized) return EPD_UC8179_NOT_INITIALIZED;
+  if (!display->frame_open) return EPD_UC8179_INVALID_STATE;
+  if (display->row_renderer != NULL) return EPD_UC8179_QUEUE_FULL;
+  if (((uint32_t)x + width > EPD_UC8179_WIDTH) ||
+      ((uint32_t)y + height > EPD_UC8179_HEIGHT)) return EPD_UC8179_OUT_OF_BOUNDS;
+  display->row_x = x;
+  display->row_y = y;
+  display->row_width = width;
+  display->row_height = height;
+  display->row_renderer = renderer;
+  display->row_context = context;
   return EPD_UC8179_OK;
 }
 
@@ -1307,6 +1341,12 @@ EPD_UC8179_Status EPD_UC8179_RefreshPartial(EPD_UC8179 *display)
                           &min_y,
                           &max_x,
                           &max_y);
+  }
+  if (display->row_renderer != NULL)
+  {
+    extend_partial_bounds(display->row_x, display->row_y,
+                          display->row_width, display->row_height,
+                          &min_x, &min_y, &max_x, &max_y);
   }
   if ((max_x <= min_x) || (max_y <= min_y))
   {

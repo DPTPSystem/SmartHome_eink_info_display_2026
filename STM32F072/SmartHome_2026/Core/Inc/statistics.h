@@ -21,8 +21,8 @@ typedef struct
 HAL_StatusTypeDef Statistics_Init(void);
 HAL_StatusTypeDef Statistics_Advance(const RTC_DateTypeDef *date,
                                      const RTC_TimeTypeDef *time);
-void Statistics_RecordIndoor(float temperature, float humidity);
-void Statistics_RecordOutdoor(float temperature, float humidity);
+bool Statistics_RecordIndoor(float temperature, float humidity);
+bool Statistics_RecordOutdoor(float temperature, float humidity);
 /* A bejegyzesek gyuruben vannak, nem datum szerint rendezve. */
 const Statistics_Day *Statistics_GetDays(void);
 

@@ -23,6 +23,7 @@ EPD_UC8179_Status AppUI_Init(EPD_UC8179 *display, RTC_HandleTypeDef *rtc);
 void AppUI_SetPeripheralError(AppUI_PeripheralError error, bool active);
 void AppUI_SetIndoor(bool valid, float temperature, float humidity);
 void AppUI_SetOutdoor(bool valid, float temperature, float humidity, float voltage);
+void AppUI_StatisticsChanged(void);
 EPD_UC8179_Status AppUI_SetFloor(uint8_t index, bool valid, float temperature);
 EPD_UC8179_Status AppUI_ProcessTouchFrame(
     uint8_t point_count,

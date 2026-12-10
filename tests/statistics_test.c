@@ -56,9 +56,11 @@ static void run_tests(void)
   *(volatile uint16_t *)(FlashAddr + 200U) = 0xFFFFU;
   CHECK(Statistics_Init() == HAL_OK);
   CHECK(Statistics_Advance(&date, &time) == HAL_OK);
-  Statistics_RecordOutdoor(-2.6f, 85.4f);
-  Statistics_RecordOutdoor(3.2f, 60.7f);
-  Statistics_RecordIndoor(21.3f, 42.2f);
+  CHECK(Statistics_RecordOutdoor(-2.6f, 85.4f));
+  CHECK(Statistics_RecordOutdoor(3.2f, 60.7f));
+  CHECK(!Statistics_RecordOutdoor(0.0f, 70.0f));
+  CHECK(Statistics_RecordIndoor(21.3f, 42.2f));
+  CHECK(!Statistics_RecordIndoor(21.3f, 42.2f));
   time.Hours = 11U;
   CHECK(Statistics_Advance(&date, &time) == HAL_OK);
   CHECK(Statistics_Init() == HAL_OK);

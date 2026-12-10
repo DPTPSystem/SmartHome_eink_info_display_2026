@@ -118,3 +118,17 @@ Ez az oldal a projekt fejlesztéséről folytatott beszélgetés és a kapcsoló
 58. Az eredetileg `feature/7-day-statistics` néven létrehozott ágban a tervezett heti tárolás 31 naptári napra bővült; az ág új neve `feature/31-day-statistics`. A belső és külső érvényes mérésekből napi minimum és maximum készül; a hőmérséklet előjeles egész °C, a páratartalom egész százalék.
 59. Az órás napló és a napváltáskori állapot két váltott, 2 KB-os Flash-lapon tárolódik. Az új lap csak teljes írás és ellenőrzőösszeg után válik érvényessé. Induláskor az utolsó érvényes mentés áll helyre; a régi heti adatok első 70 bájtja megmarad. Ismeretlen foglalt terület vagy mentési hiba `STAT ERROR` jelzést ad.
 60. A Debug build sikeres: 106 644 B text, 32 B data és 6 216 B BSS. ARM-emulátoros teszt ellenőrizte a napi értékeket, a 31 napos ablakot, az órás mentés és a lapváltás megszakításait. A fizikai Flash-írás és áramszünetes próba még hátravan; a statisztika kijelzése későbbi feladat.
+
+## 31 napos diagram és biztonságos tesztmód — 2026-12-10
+
+61. A kezdőlap statisztikai keretében két soronként rajzolt minimum–maximum diagram készült: felül a hőmérséklet, alul a páratartalom; a folytonos oszlop a külső, a pontozott a belső adatot jelzi. A dátumok időrendben, a hiányzó napok üresen jelennek meg.
+62. A `statistics_config.h` egyetlen üzemmódkapcsolója OFF, DEMO és LIVE állapotot enged. A DEMO az alapértelmezett: a külön `statistics_demo.h` 31 napi tesztadata jelenik meg, statisztikai Flash-hozzáférés nélkül. A LIVE gyűjti és menti a valódi adatokat; az OFF mindkettőt kikapcsolja.
+63. Mindhárom változat ARM GCC-vel lefordult; az OFF és DEMO binárisban nem szerepel statisztikai mentési útvonal. A DEMO Debug build 105 024 B text, 32 B data és 5 328 B BSS. A korábbi RTC- és linkerfigyelmeztetések megmaradtak.
+64. ARM-emulátoron sikeres a tárolási és diagramteszt: 31 oszloppár, negatív hőmérséklet, hiányzó adatok, évváltás, szökőnap, teljes és részleges frissítés, valamint a diagram kerete. Fizikai kijelző- és Flash-próba nem történt.
+
+## Részletes statisztikai oldal — 2026-12-10
+
+65. A projektgazda a kezdőlapi DEMO diagramot hardveren kipróbálta, eddig hibaüzenet nélkül; a többi üzemmód éles próbája még hátravan.
+66. A második kezdőlapi gomb részletes, nagyobb léptékű hőmérséklet- és páratartalom-diagramot nyit, napi dátumjelöléssel. A bal felső óra frissül, a jobb alsó `<` visszavezet a kezdőlapra. A rajzolás változatlanul sorbufferrel történik; OFF módban a lap tájékoztat a kikapcsolt statisztikáról.
+67. A DEMO Debug build sikeres: 107 380 B text, 32 B data és 5 712 B BSS. ARM-emulátoron mindhárom UI-üzemmód, az óramező és diagram elkülönített részleges frissítése, a lapváltás és az adattárolás tesztje sikerült. A projektgazda visszajelzése szerint a részletes oldal jól működik.
+68. A módosított kezdőlapi háttérképből újragenerálódott a firmware bitmapje; a két statisztikai előnézeti kép is a projektbe került. Az új háttérváltozat fizikai tesztje még hátravan.

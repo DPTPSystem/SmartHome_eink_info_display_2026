@@ -46,6 +46,7 @@
 #include "app_ui.h"
 #include "flash.h"
 #include "statistics.h"
+#include "statistics_config.h"
 
 /* USER CODE END Includes */
 
@@ -84,9 +85,11 @@ SPI_HandleTypeDef hspi2;
 /* E-papir kijelzo es GT911 erintopanel */
 static EPD_UC8179 epd_display;
 static GT911_Device touch_panel;
+#if STATISTICS_MODE == STATISTICS_LIVE
 static bool statistics_ready;
 static bool statistics_retry_pending;
 static uint32_t statistics_last_retry;
+#endif
 
 /* nRF24L01 kulso allomas */
 uint8_t RxData[RF_PAYLOAD];
@@ -184,6 +187,7 @@ static bool decode_outdoor_packet(const uint8_t *data, float *temperature,
   return true;
 }
 
+#if STATISTICS_MODE == STATISTICS_LIVE
 static bool update_statistics_clock(const RTC_DateTypeDef *date,
                                     const RTC_TimeTypeDef *time)
 {
@@ -205,6 +209,7 @@ static bool update_statistics_clock(const RTC_DateTypeDef *date,
       return false;
     }
     statistics_ready = true;
+    AppUI_StatisticsChanged();
   }
   status = Statistics_Advance(date, time);
   statistics_retry_pending = (status != HAL_OK);
@@ -215,6 +220,7 @@ static bool update_statistics_clock(const RTC_DateTypeDef *date,
   AppUI_SetPeripheralError(APP_UI_ERROR_STATISTICS, status != HAL_OK);
   return status == HAL_OK;
 }
+#endif
 
 /* DS18B20 padloszenzorok */
 #if DS18B20_ENABLED_MASK != 0
@@ -355,11 +361,13 @@ int main(void)
   /* AM2320 belso szenzor */
   Am2320_ = am2320_Init(&hi2c1, 0x5C << 1);
 
-  /* Heti statisztika: legfeljebb 7 nap, 63 bajt */
+  /* Korabbi heti statisztika */
+#if STATISTICS_MODE == STATISTICS_LIVE
   if(FlashRead(FlashAddr) != 0xFFFF)
   {
     FlashReadDatas(LastWeekData);
   }
+#endif
 
   /* nRF24L01 kulso allomas */
   nrf_ready = NRF24_Init();
@@ -444,10 +452,15 @@ int main(void)
   {
     Error_Handler();
   }
+#if STATISTICS_MODE == STATISTICS_LIVE
   if (update_statistics_clock(&measurement_date, &measurement_time) && indoor_valid)
   {
-    Statistics_RecordIndoor(Temperature, Humidity);
+    if (Statistics_RecordIndoor(Temperature, Humidity))
+    {
+      AppUI_StatisticsChanged();
+    }
   }
+#endif
   if (AppUI_Init(&epd_display, &hrtc) != EPD_UC8179_OK)
   {
     Error_Handler();
@@ -494,13 +507,14 @@ int main(void)
       }
       else
       {
-        RTC_TimeTypeDef sample_time = {0};
-        RTC_DateTypeDef sample_date = {0};
-        float sample_temperature, sample_humidity, sample_voltage;
         AppUI_SetPeripheralError(APP_UI_ERROR_NRF_RX, false);
         NewnRFData = 1U;
         SaveFlag = 1U;
         last_nrf_receive = HAL_GetTick();
+#if STATISTICS_MODE == STATISTICS_LIVE
+        RTC_TimeTypeDef sample_time = {0};
+        RTC_DateTypeDef sample_date = {0};
+        float sample_temperature, sample_humidity, sample_voltage;
         if ((HAL_RTC_GetTime(&hrtc, &sample_time, RTC_FORMAT_BIN) != HAL_OK) ||
             (HAL_RTC_GetDate(&hrtc, &sample_date, RTC_FORMAT_BIN) != HAL_OK))
         {
@@ -509,8 +523,12 @@ int main(void)
         if (update_statistics_clock(&sample_date, &sample_time) &&
             decode_outdoor_packet(RxData, &sample_temperature, &sample_humidity, &sample_voltage))
         {
-          Statistics_RecordOutdoor(sample_temperature, sample_humidity);
+          if (Statistics_RecordOutdoor(sample_temperature, sample_humidity))
+          {
+            AppUI_StatisticsChanged();
+          }
         }
+#endif
         if (!nrf_ack_pending)
         {
           last_nrf_ack = last_nrf_receive - NRF_ACK_INTERVAL_MS;
@@ -593,7 +611,9 @@ int main(void)
       {
         Error_Handler();
       }
+#if STATISTICS_MODE == STATISTICS_LIVE
       bool statistics_current = update_statistics_clock(&current_date, &current_time);
+#endif
       if ((current_time.Hours != measurement_time.Hours) ||
           (current_time.Minutes != measurement_time.Minutes) ||
           (current_date.Year != measurement_date.Year) ||
@@ -607,10 +627,15 @@ int main(void)
             am2320_GetTemperatureAndHumidity(&Am2320_, &Temperature, &Humidity) == 0U;
         AppUI_SetIndoor(indoor_valid, Temperature, Humidity);
         AppUI_SetPeripheralError(APP_UI_ERROR_AM2320, !indoor_valid);
+#if STATISTICS_MODE == STATISTICS_LIVE
         if (statistics_current && indoor_valid)
         {
-          Statistics_RecordIndoor(Temperature, Humidity);
+          if (Statistics_RecordIndoor(Temperature, Humidity))
+          {
+            AppUI_StatisticsChanged();
+          }
         }
+#endif
 
         /* DS18B20 padloszenzorok */
 #if DS18B20_ENABLED_MASK != 0

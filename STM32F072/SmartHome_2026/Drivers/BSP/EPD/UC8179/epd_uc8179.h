@@ -62,6 +62,8 @@ typedef struct
   uint16_t height;
 } EPD_UC8179_BitmapItem;
 
+typedef void (*EPD_UC8179_RowRenderer)(void *context, uint8_t *row, uint16_t y);
+
 typedef struct
 {
   void *context;
@@ -83,6 +85,9 @@ typedef struct
   EPD_UC8179_Color page_background_color;
   uint8_t frame_item_count;
   uint8_t frame_bitmap_count;
+  EPD_UC8179_RowRenderer row_renderer;
+  void *row_context;
+  uint16_t row_x, row_y, row_width, row_height;
   /* The fixed command queue avoids allocating a full 48 KB framebuffer. */
   EPD_UC8179_TextItem frame_items[EPD_UC8179_MAX_FRAME_ITEMS];
   EPD_UC8179_BitmapItem frame_bitmaps[EPD_UC8179_MAX_FRAME_ITEMS];
@@ -111,6 +116,16 @@ EPD_UC8179_Status EPD_UC8179_LoadSolidPageBackground(EPD_UC8179 *display,
                                                      EPD_UC8179_Color color);
 /* BeginFrame queues drawing operations for either full or partial refresh. */
 EPD_UC8179_Status EPD_UC8179_BeginFrame(EPD_UC8179 *display, EPD_UC8179_Color background);
+/*
+ * Queues one procedural item beneath text. The callback receives a full screen
+ * row (MSB first, 1 = black) and must only modify its declared rectangle.
+ * The callback and context must remain valid until the refresh completes.
+ */
+EPD_UC8179_Status EPD_UC8179_DrawRows(EPD_UC8179 *display,
+                                      uint16_t x, uint16_t y,
+                                      uint16_t width, uint16_t height,
+                                      EPD_UC8179_RowRenderer renderer,
+                                      void *context);
 /*
  * Queues a top-to-bottom, row-packed 1-bit bitmap (MSB first; 1 = black,
  * 0 = white) beneath all text. Each row uses (width + 7) / 8 bytes.

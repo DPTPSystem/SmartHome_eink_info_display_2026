@@ -325,13 +325,13 @@ HAL_StatusTypeDef Statistics_Advance(const RTC_DateTypeDef *date,
   return status;
 }
 
-static void record_measurement(float temperature, float humidity, bool indoor)
+static bool record_measurement(float temperature, float humidity, bool indoor)
 {
   uint32_t day_number;
   if (!initialized || active_page == 0U ||
       !(temperature >= -40.0f && temperature <= 80.0f) ||
       !(humidity >= 0.0f && humidity <= 100.0f) ||
-      !valid_state_date(&current, &day_number)) return;
+      !valid_state_date(&current, &day_number)) return false;
   int8_t t = (int8_t)(temperature + ((temperature < 0.0f) ? -0.5f : 0.5f));
   uint8_t h = (uint8_t)(humidity + 0.5f);
   Statistics_Day *entry = &current.days[day_number % STATISTICS_DAYS];
@@ -345,24 +345,24 @@ static void record_measurement(float temperature, float humidity, bool indoor)
     *high = *low = t;
     *hum_high = *hum_low = h;
     entry->valid |= mask;
+    return true;
   }
-  else
-  {
-    if (t > *high) *high = t;
-    if (t < *low) *low = t;
-    if (h > *hum_high) *hum_high = h;
-    if (h < *hum_low) *hum_low = h;
-  }
+  bool changed = (t > *high) || (t < *low) || (h > *hum_high) || (h < *hum_low);
+  if (t > *high) *high = t;
+  if (t < *low) *low = t;
+  if (h > *hum_high) *hum_high = h;
+  if (h < *hum_low) *hum_low = h;
+  return changed;
 }
 
-void Statistics_RecordIndoor(float temperature, float humidity)
+bool Statistics_RecordIndoor(float temperature, float humidity)
 {
-  record_measurement(temperature, humidity, true);
+  return record_measurement(temperature, humidity, true);
 }
 
-void Statistics_RecordOutdoor(float temperature, float humidity)
+bool Statistics_RecordOutdoor(float temperature, float humidity)
 {
-  record_measurement(temperature, humidity, false);
+  return record_measurement(temperature, humidity, false);
 }
 
 const Statistics_Day *Statistics_GetDays(void)
