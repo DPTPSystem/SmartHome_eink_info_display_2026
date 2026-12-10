@@ -45,7 +45,7 @@ _Min_Stack_Size = 0x400 ; /* required amount of stack */
 MEMORY
 {
   RAM    (xrw)    : ORIGIN = 0x20000000,   LENGTH = 16K
-  FLASH    (rx)    : ORIGIN = 0x8000000,   LENGTH = 126K /* Last 2K page is reserved for data */
+  FLASH    (rx)    : ORIGIN = 0x8000000,   LENGTH = 124K /* Last two pages are reserved for data */
 }
 
 /* Sections */

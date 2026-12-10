@@ -45,6 +45,7 @@
 #include "nRF24L01.h"
 #include "app_ui.h"
 #include "flash.h"
+#include "statistics.h"
 
 /* USER CODE END Includes */
 
@@ -83,6 +84,9 @@ SPI_HandleTypeDef hspi2;
 /* E-papir kijelzo es GT911 erintopanel */
 static EPD_UC8179 epd_display;
 static GT911_Device touch_panel;
+static bool statistics_ready;
+static bool statistics_retry_pending;
+static uint32_t statistics_last_retry;
 
 /* nRF24L01 kulso allomas */
 uint8_t RxData[RF_PAYLOAD];
@@ -178,6 +182,38 @@ static bool decode_outdoor_packet(const uint8_t *data, float *temperature,
   *humidity = (float)raw_humidity / 10.0f;
   *voltage = (float)data[6] + (float)hundredths / 100.0f;
   return true;
+}
+
+static bool update_statistics_clock(const RTC_DateTypeDef *date,
+                                    const RTC_TimeTypeDef *time)
+{
+  HAL_StatusTypeDef status;
+  uint32_t now = HAL_GetTick();
+  if (statistics_retry_pending &&
+      ((now - statistics_last_retry) < PERIPHERAL_RETRY_MS))
+  {
+    return false;
+  }
+  if (!statistics_ready)
+  {
+    status = Statistics_Init();
+    if (status != HAL_OK)
+    {
+      statistics_retry_pending = true;
+      statistics_last_retry = HAL_GetTick();
+      AppUI_SetPeripheralError(APP_UI_ERROR_STATISTICS, true);
+      return false;
+    }
+    statistics_ready = true;
+  }
+  status = Statistics_Advance(date, time);
+  statistics_retry_pending = (status != HAL_OK);
+  if (statistics_retry_pending)
+  {
+    statistics_last_retry = HAL_GetTick();
+  }
+  AppUI_SetPeripheralError(APP_UI_ERROR_STATISTICS, status != HAL_OK);
+  return status == HAL_OK;
 }
 
 /* DS18B20 padloszenzorok */
@@ -400,13 +436,17 @@ int main(void)
    * Keret szelessege 793 - 399 = 394 (x irany)
    * Keret magassaga 233 - 6 = 227 (y irany)
    * Keret terulete 394 * 227 = 89438 (x * y)
-   * Kerettol valo kotelezo tavolsag 2-3 pixel (x es y iranyban)
+   * Kerettol valo kotelezo tavolsag 5 pixel (x es y iranyban)
 	 */
 
   if ((HAL_RTC_GetTime(&hrtc, &measurement_time, RTC_FORMAT_BIN) != HAL_OK) ||
       (HAL_RTC_GetDate(&hrtc, &measurement_date, RTC_FORMAT_BIN) != HAL_OK))
   {
     Error_Handler();
+  }
+  if (update_statistics_clock(&measurement_date, &measurement_time) && indoor_valid)
+  {
+    Statistics_RecordIndoor(Temperature, Humidity);
   }
   if (AppUI_Init(&epd_display, &hrtc) != EPD_UC8179_OK)
   {
@@ -454,10 +494,23 @@ int main(void)
       }
       else
       {
+        RTC_TimeTypeDef sample_time = {0};
+        RTC_DateTypeDef sample_date = {0};
+        float sample_temperature, sample_humidity, sample_voltage;
         AppUI_SetPeripheralError(APP_UI_ERROR_NRF_RX, false);
         NewnRFData = 1U;
         SaveFlag = 1U;
         last_nrf_receive = HAL_GetTick();
+        if ((HAL_RTC_GetTime(&hrtc, &sample_time, RTC_FORMAT_BIN) != HAL_OK) ||
+            (HAL_RTC_GetDate(&hrtc, &sample_date, RTC_FORMAT_BIN) != HAL_OK))
+        {
+          Error_Handler();
+        }
+        if (update_statistics_clock(&sample_date, &sample_time) &&
+            decode_outdoor_packet(RxData, &sample_temperature, &sample_humidity, &sample_voltage))
+        {
+          Statistics_RecordOutdoor(sample_temperature, sample_humidity);
+        }
         if (!nrf_ack_pending)
         {
           last_nrf_ack = last_nrf_receive - NRF_ACK_INTERVAL_MS;
@@ -540,6 +593,7 @@ int main(void)
       {
         Error_Handler();
       }
+      bool statistics_current = update_statistics_clock(&current_date, &current_time);
       if ((current_time.Hours != measurement_time.Hours) ||
           (current_time.Minutes != measurement_time.Minutes) ||
           (current_date.Year != measurement_date.Year) ||
@@ -553,6 +607,10 @@ int main(void)
             am2320_GetTemperatureAndHumidity(&Am2320_, &Temperature, &Humidity) == 0U;
         AppUI_SetIndoor(indoor_valid, Temperature, Humidity);
         AppUI_SetPeripheralError(APP_UI_ERROR_AM2320, !indoor_valid);
+        if (statistics_current && indoor_valid)
+        {
+          Statistics_RecordIndoor(Temperature, Humidity);
+        }
 
         /* DS18B20 padloszenzorok */
 #if DS18B20_ENABLED_MASK != 0

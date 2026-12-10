@@ -8,7 +8,7 @@
 * email:		don_peter[kukac]freemail[pont]hu
 * device:		Special adapter and develop device
 * platform:		STM32CubeMX 6.4, STM32CubeIDE 1.14.1, C Code
-* mcu:		STM32F072CBT6, ARM Cortex-M0, 48 MHz, 16 KB SRAM, 128 KB Flash (126 KB firmware, 2 KB adatok)
+* mcu:		STM32F072CBT6, ARM Cortex-M0, 48 MHz, 16 KB SRAM, 128 KB Flash (124 KB firmware, 4 KB adatok)
 * AI-assisted development: GitHub Copilot (Copilot SDK in VS Code)
 * AI model:		GPT-6 Luna via Copilot Fusion (may vary by session; SDK release version not exposed)
 
@@ -52,12 +52,12 @@ Nem titkolt célom a saját szorakoztatásom mellett a megváltozott világ (202
 
 *Utolsó frissítés: 2026-12-09 · Fejlesztési ág: `nrf-tx-rx`*
 
-- **Hardver:** STM32F072CBT6, 16 KB SRAM, 128 KB Flash; a linker-script 126 KB-ot engedélyez a firmware-nek, az utolsó 2 KB-os lap adatoknak van fenntartva.
+- **Hardver:** STM32F072CBT6, 16 KB SRAM, 128 KB Flash; a linker-script 124 KB-ot engedélyez a firmware-nek, az utolsó két 2 KB-os lap adatoknak van fenntartva.
 - **Periféria és érintés:** a CubeMX-ben az I2C1 (PB6/PB7) és az SPI2 (PB10/PB14/PB15) konfigurálva van. A GT911 külön drivere I2C-n, 20 ms-os lekérdezéssel olvassa az érintéseket. Az első lap jobb alsó óragombja megnyitja az óra/dátum beállító lapot; annak alsó gombja menti a változtatásokat és visszatér. A nagy `HH:MM` és numerikus `YYYY-MM-DD` mezők fölötti/alatti érintések növelik/csökkentik a megfelelő óra-, perc-, év-, hónap- vagy napértéket. A változások csak visszatéréskor kerülnek az RTC-be. A második lap egyszínű háttérrel készül, külön teljes képernyős bitmap nélkül. Az INT (PA12) resetkor címet választ, utána felhúzás nélküli bemenet; EXTI-t jelenleg nem használ. Az nRF24L01 SPI2-n induláskor inicializálódik, és a CONFIG/RF_CH regiszterek visszaolvasásával ellenőrzi a kommunikációt.
 - **Kijelző:** a UC8179 driver szöveget és 1 bites bitmapet rajzol. A képkocka 100 bájtos sorbufferrel készül, teljes framebuffer nélkül.
 - **Háttér, frissítés és RTC:** az első lap 800×480-as, 1 bites háttérképe Flash-ben van; a változó mezők fix szélességgel, részleges frissítéssel frissíthetők. Az RTC 32,768 kHz-es LSE kvarcról jár; az óra `HH:MM` formában percenként, a dátum napváltáskor frissül. Az első LSI→LSE átállás megőrzi a korábbi RTC-naptárat. A CubeMX által generált induláskori dátum- és időbeállítás ki lett kapcsolva, hogy ne írja felül az RTC értékeit. A polaritást és a részleges frissítést a projektgazda hardveren ellenőrizte.
 - **Mért idők:** a korábbi tesztben első indulás kb. **3,93 s**, részleges frissítés kb. **520 ms**.
-- **Memória:** az egyetlen háttérkép 48 000 B; a legutóbbi build 100 516 B Flash-t (100 484 B text + 32 B data) és 4 944 B BSS-t használ. A firmware 126 KiB-os keretében 28 508 B marad.
+- **Memória:** az egyetlen háttérkép 48 000 B; a legutóbbi build 106 676 B Flash-t (106 644 B text + 32 B data) és 6 216 B BSS-t használ. A firmware 124 KiB-os keretében 20 300 B marad.
 - **Hátravan:** a beállító oldal hardveres próbája, a szenzorok és drivereik integrálása, valamint a további oldalak.
 
 ## Szenzorok megjelenítése
@@ -74,9 +74,13 @@ A nyolc DS18B20 olvasása elő van készítve, de nincs bekapcsolva: a `main.c` 
 
 ## Flash-adattárolás
 
-Az utolsó lap címe `0x0801F800–0x0801FFFF`. A heti statisztika hét, egyenként 10 bájtos rekordot foglal; az elrendezést a `flash.h` írja le. Induláskor a program beolvassa a mentett adatokat, az automatikus statisztikamentés még nincs bekötve.
+Az utolsó két lap címe `0x0801F000–0x0801FFFF`. A program a legutóbbi 31 naptári nap belső és külső hőmérsékletének és páratartalmának napi minimumát és maximumát gyűjti. Csak érvényes méréseket vesz figyelembe; a hőmérsékletet előjeles egész °C-ra, a páratartalmat egész százalékra kerekíti. A rekordok teljes dátumot és külön érvényességi jelzőket tartalmaznak. A 31 napnál régebbi bejegyzések helyére új adatok kerülnek.
 
-A `FlashWriteDatas` csak előzőleg törölt célterületre ír. A `FlashErase` a **teljes** utolsó lapot törli, így a később ugyanitt tárolt további adatokat is; szükség esetén ezeket előbb meg kell őrizni és vissza kell írni. Az írás és a törlés `HAL_StatusTypeDef` eredményét ellenőrizni kell. A mentés nem áramszünetálló tranzakció. Firmware-programozáskor a teljes Flash-törlés szintén törölheti ezt a lapot.
+Az aktuális nap állapota óránként folytatólagos naplóba kerül. Napváltáskor a program a másik lapra írja az új állapotot, és csak teljes írás után tekinti érvényesnek. Újraindításkor az ellenőrzőösszeggel védett utolsó érvényes állapot áll helyre; az utolsó órában még nem mentett mérések elveszhetnek. A régi, első 70 bájtos heti adatterület változatlanul megőrződik, de hiányzó hónap és év miatt nem keveredik automatikusan az új statisztikába.
+
+Ismeretlen foglalt terület, Flash-hiba vagy napra visszafelé állított RTC esetén a statisztika leáll és `STAT ERROR` jelenik meg; a többi funkció tovább fut. Az RTC-t a legutóbb tárolt napra vagy későbbre kell állítani. A statisztika megjelenítése még nincs bekötve. A `FlashErase` és a teljes Flash-törlést végző firmware-programozás a mentett adatokat is törölheti.
+
+A `tests\statistics_test.c` teszt ARM GCC-vel és a Python `unicorn` csomaggal futtatható: `python tests\run_statistics_test.py --toolchain <ARM-GCC-bin>`.
 
 ## Fordítás és hibakeresés VS Code-ban
 

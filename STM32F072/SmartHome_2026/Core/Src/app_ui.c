@@ -124,6 +124,7 @@ static const char error_touch_init[] = "TOUCH INIT ERR";
 static const char error_touch_read[] = "TOUCH READ ERR";
 static const char error_am2320[] = "AM2320 ERROR";
 static const char error_ds18b20[] = "DS18B20 ERROR";
+static const char error_statistics[] = "STAT ERROR";
 static const char *const error_texts[APP_UI_ERROR_COUNT] =
 {
   [APP_UI_ERROR_NRF_INIT] = error_nrf_init,
@@ -133,7 +134,8 @@ static const char *const error_texts[APP_UI_ERROR_COUNT] =
   [APP_UI_ERROR_TOUCH_INIT] = error_touch_init,
   [APP_UI_ERROR_TOUCH_READ] = error_touch_read,
   [APP_UI_ERROR_AM2320] = error_am2320,
-  [APP_UI_ERROR_DS18B20] = error_ds18b20
+  [APP_UI_ERROR_DS18B20] = error_ds18b20,
+  [APP_UI_ERROR_STATISTICS] = error_statistics
 };
 _Static_assert(APP_UI_ERROR_COUNT * EPD_UC8179_TEXT_SIZE_8 <=
                ERROR_LARGE_LINES * EPD_UC8179_TEXT_SIZE_16,

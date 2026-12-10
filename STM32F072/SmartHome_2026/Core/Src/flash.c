@@ -19,23 +19,33 @@ _Static_assert(FLASH_DATA_DAYS * FLASH_DAY_BYTES <= FLASH_PAGE_SIZE,
 
 static bool flash_address_valid(uint32_t address)
 {
-  return (address >= FlashAddr) && (address <= FLASH_BANK1_END - 1U) &&
+  return (address >= FLASH_BACKUP_ADDR) && (address <= FLASH_BANK1_END - 1U) &&
          ((address & 1U) == 0U);
 }
 
 HAL_StatusTypeDef FlashErase(void)
 {
+  return FlashErasePage(FlashAddr);
+}
+
+HAL_StatusTypeDef FlashErasePage(uint32_t address)
+{
   FLASH_EraseInitTypeDef erase = {0};
   uint32_t page_error = 0U;
-  HAL_StatusTypeDef status = HAL_FLASH_Unlock();
+  HAL_StatusTypeDef status;
   HAL_StatusTypeDef lock_status;
 
+  if ((address != FlashAddr) && (address != FLASH_BACKUP_ADDR))
+  {
+    return HAL_ERROR;
+  }
+  status = HAL_FLASH_Unlock();
   if (status != HAL_OK)
   {
     return status;
   }
   erase.TypeErase = FLASH_TYPEERASE_PAGES;
-  erase.PageAddress = FlashAddr;
+  erase.PageAddress = address;
   erase.NbPages = 1U;
   status = HAL_FLASHEx_Erase(&erase, &page_error);
   lock_status = HAL_FLASH_Lock();

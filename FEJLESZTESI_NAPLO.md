@@ -112,3 +112,9 @@ Ez az oldal a projekt fejlesztéséről folytatott beszélgetés és a kapcsoló
 55. Az STM32F072CB utolsó, 2 KB-os Flash-lapja a `0x0801F800–0x0801FFFF` címtartomány. A linker a firmware-t 126 KB-ra korlátozza, így a lap nem foglalható el programkóddal.
 56. A heti adatok változatlan elrendezésben, naponként 10 bájton tárolhatók. Javítva lett a beltéri értékek felső bájtjának visszaolvasása; az írás és törlés a HAL hibáit visszaadja. Írás előtt törölt terület szükséges; a törlés az egész adatlapot érinti. Az automatikus mentés még nincs bekötve.
 57. A Debug build sikeres: 100 484 B text, 32 B data és 4 944 B BSS. Emulátoros próbán sikerült a hét nap adatainak visszaolvasása és a hibás műveletek jelzése; a linker elutasította az adatlapra túlnyúló próbaprogramot. Fizikai Flash-írási teszt nem történt.
+
+## 31 napos statisztika — 2026-12-10
+
+58. Az eredetileg `feature/7-day-statistics` néven létrehozott ágban a tervezett heti tárolás 31 naptári napra bővült; az ág új neve `feature/31-day-statistics`. A belső és külső érvényes mérésekből napi minimum és maximum készül; a hőmérséklet előjeles egész °C, a páratartalom egész százalék.
+59. Az órás napló és a napváltáskori állapot két váltott, 2 KB-os Flash-lapon tárolódik. Az új lap csak teljes írás és ellenőrzőösszeg után válik érvényessé. Induláskor az utolsó érvényes mentés áll helyre; a régi heti adatok első 70 bájtja megmarad. Ismeretlen foglalt terület vagy mentési hiba `STAT ERROR` jelzést ad.
+60. A Debug build sikeres: 106 644 B text, 32 B data és 6 216 B BSS. ARM-emulátoros teszt ellenőrizte a napi értékeket, a 31 napos ablakot, az órás mentés és a lapváltás megszakításait. A fizikai Flash-írás és áramszünetes próba még hátravan; a statisztika kijelzése későbbi feladat.
