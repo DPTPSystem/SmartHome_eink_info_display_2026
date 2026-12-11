@@ -112,7 +112,9 @@ A Debug build mérete 119 032 B text, 36 B data és 6 960 B BSS. A módváltás,
 
 ## Fordítás és hibakeresés VS Code-ban
 
-A projekt gyökérmappáját nyisd meg a VS Code-ban, majd a **Run and Debug** panelen válaszd a `SmartHome_2026: Build + Flash with ST-LINK` konfigurációt, és indítsd `F5`-tel. A konfiguráció a CubeIDE Makefile-jával fordít, majd az ST-LINK debuggerrel tölti be az ELF fájlt. Más CubeIDE-telepítési útvonal esetén a `.vscode/tasks.json` eszközútvonalait módosítani kell.
+A projekt gyökérmappáját nyisd meg a VS Code-ban. A **Run and Debug** panelen választható a `Beltéri: Build + Debug (ST-LINK)` vagy a `Kültéri: Build + Debug (ST-LINK)`; az `F5` a választott projektet fordítja és tölti fel. A debugger a `main` függvénynél megáll; újabb `F5`-tel folytatható a futás. A `Ctrl+Shift+B` alapértelmezésben a beltéri projektet fordítja; a másik buildfeladat a **Tasks: Run Build Task** menüből választható.
+
+A két konfiguráció a megfelelő firmware-t választja ki, de jelenleg nem köti külön ST-LINK sorozatszámhoz a célt. Egyszerre csak a programozni kívánt egység ST-LINK-je legyen csatlakoztatva, és feltöltés előtt ellenőrizd a fizikai összeköttetést. Két egyidejűleg csatlakoztatott ST-LINK-hez külön sorozatszám-hozzárendelés szükséges. A konfigurációk a CubeIDE Makefile-jait használják; más CubeIDE-telepítési útvonal esetén a `.vscode/tasks.json` eszközútvonalait módosítani kell.
 
 Új forrásfájl hozzáadása után előbb a CubeIDE-ben is fordítsd le a projektet, hogy az újragenerálja a VS Code által használt `Debug` buildfájlokat.
 

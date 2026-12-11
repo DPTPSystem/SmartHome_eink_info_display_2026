@@ -159,3 +159,8 @@ Ez az oldal a projekt fejlesztéséről folytatott beszélgetés és a kapcsoló
 78. A driver közvetlenül váltja a GPIO irányát, SysTick-alapú késleltetést és az időkritikus részeknél megszakításvédelmet használ. ARM-emuláción PB5/PB8/PB12/PB13 lábakkal, Debug és optimalizált fordítással sikeres a kommunikációs és CRC-teszt; a szimulált idő nem helyettesíti a valós hullámforma mérését.
 79. Az első két szenzor megjelenítési helye `(37,444)` és `(120,444)`; a teljes és részleges képernyőfrissítés emulátoros ellenőrzése sikeres. A Debug build 119 032 B text, 36 B data és 6 960 B BSS. A módosított driver és a tényleges impulzusidőzítések fizikai próbája hátravan.
 80. A projektgazda visszajelzése szerint a módosított driverrel a szenzorok olvashatók. A tényleges impulzusidőzítések műszeres mérése nem történt meg.
+
+## Kültéri projekt fordítása és debug-előkészítés — 2026-12-11
+
+81. A kültéri projekt CubeIDE Debug buildje sikeres: 7 896 B text, 20 B data és 1 852 B BSS. A firmware a projektgazda által megerősített kültéri eszközre ST-LINK-en felkerült, a visszaellenőrzés sikerült.
+82. A VS Code-ban külön beltéri és kültéri build/debug konfiguráció készült. A kültéri eszközön az ST-LINK GDB-szerverrel a `main` töréspont és a forrássoros léptetés sikeres; a projektgazda a VS Code-ból indított fordítást és debugolást is sikeresen kipróbálta. A cél-ST-LINK nincs automatikusan egységhez kötve, ezért csak a kiválasztott eszköz programozója legyen csatlakoztatva.

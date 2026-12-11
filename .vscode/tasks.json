@@ -23,6 +23,26 @@
         "kind": "build",
         "isDefault": true
       }
+    },
+    {
+      "label": "Build SmartHome_Outdoor_2026",
+      "type": "process",
+      "command": "C:\\ST\\STM32CubeIDE_2.1.1\\STM32CubeIDE\\plugins\\com.st.stm32cube.ide.mcu.externaltools.make.win32_2.2.100.202601091506\\tools\\bin\\make.exe",
+      "args": [
+        "-C",
+        "Debug",
+        "all"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}\\STM32F072\\SmartHome_Outdoor_2026",
+        "env": {
+          "PATH": "C:\\ST\\STM32CubeIDE_2.1.1\\STM32CubeIDE\\plugins\\com.st.stm32cube.ide.mcu.externaltools.gnu-tools-for-stm32.14.3.rel1.win32_1.0.100.202602081740\\tools\\bin;C:\\ST\\STM32CubeIDE_2.1.1\\STM32CubeIDE\\plugins\\com.st.stm32cube.ide.mcu.externaltools.make.win32_2.2.100.202601091506\\tools\\bin;${env:PATH}"
+        }
+      },
+      "problemMatcher": [
+        "$gcc"
+      ],
+      "group": "build"
     }
   ]
 }
