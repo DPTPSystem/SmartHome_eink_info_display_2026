@@ -71,7 +71,11 @@ A kezdőlap jobb alsó sarkában az első érintőgomb az óra/dátum beállít�
 
 A kezdőlap bal oldali hibamezője az összes aktív perifériahibát egymás alatt, hiba nélkül a `NINCS HIBA` feliratot mutatja. A többi lapon a hibamező nem látható; az állapotváltozások a kezdőlapra visszatérve jelennek meg. Ötnél több hibánál kisebb betűméretet használ. Az nRF és a GT911 hibája nem állítja le a főprogramot: az inicializálásuk 5 másodpercenként ismétlődik. Az adás-, vétel- és érintésolvasási hibák a következő sikeres megfelelő műveletkor törlődnek. Az AM2320 és az engedélyezett DS18B20 érzékelők állapota a következő méréskor frissül. Az RTC, a kijelző vagy a vezérlő alapvető perifériáinak hibájánál továbbra is a LED-es hibajelzés lép működésbe.
 
-A nyolc DS18B20 olvasása elő van készítve, de nincs bekapcsolva: a `main.c` fájlban a `DS18B20_ENABLED_MASK` bitjei külön engedélyezik az 1–8. szenzort (például `0x01U` csak az elsőt). Az egyvezetékes busz időzítését és a bekötést fizikai eszközön ellenőrizni kell. Az érvénytelen vagy hiányzó adatok helyén `--` jelenik meg. A kilencedik, rádiós gépészkamrai érzékelő csomagformátuma még nem ismert, ezért ott is `--` látható.
+A beállítóoldalon a `DS18B20` sor érintése a szenzorok számát 0 és 8 között lépteti; 8 után 0 következik. Az alapérték 8, és a többi beállításhoz hasonlóan újraindításkor visszaáll. A bekötés sorrendje kötött: a program mindig az 1. bemenettől kezdi és a beállított számú, egymást követő szenzort olvassa. Nullánál nincs lekérdezés és DS18B20-hiba; a kihagyott szenzorok helyén `--` látható.
+
+A kiválasztott DS18B20-bemenetek induláskor és percenként lekérdezést kapnak, a szenzorszám módosítása után pedig új mérés indul. A szenzorok párhuzamosan végeznek hőmérséklet-konverziót; a 800 ms-os várakozás közben a főciklus tovább fut. Nem válaszoló szenzornál `--` látható, hibajelzés nélkül; válaszoló szenzor hibás adata esetén `DS18B20 ERROR` jelenik meg. A kilencedik, rádiós gépészkamrai érzékelő csomagformátuma még nem ismert, ezért ott továbbra is `--` látható.
+
+A DS18B20 bekötését, tápellátását és az egyvezetékes busz időzítését fizikai eszközön ellenőrizni kell. Az 1. bemenet PB12, a 2. PB13; a kezdőlapon az értékek balról az első két mezőbe, `(37,444)` és `(120,444)` pozícióba kerülnek. A driver a SysTick számlálóját használja a késleltetéshez; az olvasási mintavétel és a reset alatt rövid időre tiltja a megszakításokat. Parazita tápellátáshoz szükséges erős felhúzás nincs megvalósítva.
 
 ## Flash-adattárolás
 
@@ -89,7 +93,7 @@ A diagram érintése a részletes statisztikai oldalra vezet. Az oldal nagyobb d
 
 [Kezdőlapi diagram előnézete](./IMG/statistika.png) · [Részletes oldal előnézete](./IMG/statistika_nagy.png)
 
-A beállítóoldalon a sorok érintésével váltható a statisztika, a normál állapotjelző LED és a megjelenés. A világos/sötét téma a teljes kijelzőt, a háttérképet és a diagramokat is invertálja. A LED kikapcsolása a normál villogásra vonatkozik; súlyos hiba esetén a hibajelzés megmarad. Az oldalról a jobb alsó `<` gombbal lehet visszalépni.
+A beállítóoldalon a sorok érintésével váltható a statisztika, a normál állapotjelző LED, a megjelenés és a DS18B20-szenzorok száma. A világos/sötét téma a teljes kijelzőt, a háttérképet és a diagramokat is invertálja. A LED kikapcsolása a normál villogásra vonatkozik; súlyos hiba esetén a hibajelzés megmarad. Az oldalról a jobb alsó `<` gombbal lehet visszalépni.
 
 A statisztika üzemmódjai:
 
@@ -100,9 +104,11 @@ A statisztika üzemmódjai:
 
 A beállítások csak RAM-ban maradnak: újraindításkor a LED bekapcsolt, a téma világos, a statisztika pedig a `Core\Inc\statistics_config.h` fájl `STATISTICS_MODE` fordítási alapértékére áll vissza. Mindhárom statisztikai mód kódja a firmware része; váltásukhoz nem kell újrafordítani. Külön Flash-kapcsoló nincs: a statisztikai Flash-hozzáférés csak LIVE módban engedélyezett. LIVE módból kilépéskor nincs külön mentés, ezért az órás mentés óta gyűjtött adatok áramtalanításkor elveszhetnek. A DEMO mód futás közben nem törli a korábbi adatokat, de a firmware feltöltőprogramjában külön ügyelni kell arra, hogy ne teljes Flash-törlést válasszunk.
 
-Az ARM GCC és a Python `unicorn` csomag telepítése után a tárolás és a diagram tesztelhető: `python tests\run_statistics_test.py --toolchain <ARM-GCC-bin>` és `python tests\run_statistics_graph_test.py --toolchain <ARM-GCC-bin>`. A futásidejű statisztikai és LED-logikához az első parancs `--runtime` kapcsolója használható. A grafikus tesztnél a `--mode live`, `--mode demo` vagy `--mode off` az indulási UI-üzemmódot választja; `--detail-preview <fájlnév.png>` a részletes oldal helyi előnézetét menti.
+Az ARM GCC és a Python `unicorn` csomag telepítése után a tárolás és a diagram tesztelhető: `python tests\run_statistics_test.py --toolchain <ARM-GCC-bin>` és `python tests\run_statistics_graph_test.py --toolchain <ARM-GCC-bin>`. A futásidejű statisztikai, LED- és szenzorlekérdezési logikához az első parancs `--runtime` kapcsolója használható. A grafikus tesztnél a `--mode live`, `--mode demo` vagy `--mode off` az indulási UI-üzemmódot választja; `--detail-preview <fájlnév.png>` a részletes oldal helyi előnézetét menti.
 
-A Debug build mérete 116 572 B text, 36 B data és 6 952 B BSS. A módváltás, a LED elektromos kikapcsolása, a sötét téma és a LIVE Flash-mentés új működését fizikai hardveren is ellenőrizni kell.
+A DS18B20-driver emulátoros tesztje: `python tests\run_ds18b20_test.py --toolchain <ARM-GCC-bin>`, illetve `--optimization 2` kapcsolóval optimalizált fordításban. A szimulált időzítés nem helyettesíti a fizikai mérést.
+
+A Debug build mérete 119 032 B text, 36 B data és 6 960 B BSS. A módváltás, a LED elektromos kikapcsolása, a sötét téma és a LIVE Flash-mentés új működését fizikai hardveren is ellenőrizni kell.
 
 ## Fordítás és hibakeresés VS Code-ban
 

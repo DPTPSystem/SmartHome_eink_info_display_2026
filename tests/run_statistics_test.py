@@ -72,7 +72,7 @@ def main():
         if result != 1:
             raise SystemExit(f"Statistics test failed at C line {result}")
         if args.runtime:
-            print("PASS: statistics mode gating, retry and heartbeat LED configuration")
+            print("PASS: runtime settings, LED and eight-sensor polling")
         else:
             print("PASS: measurements, recovery, interrupted writes, rollover and 31-day window")
 

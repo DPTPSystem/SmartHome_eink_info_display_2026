@@ -6,6 +6,8 @@
 #include "stm32f0xx_hal.h"
 #include "statistics_config.h"
 
+#define APP_UI_FLOOR_SENSOR_MAX 8U
+
 typedef enum
 {
   APP_UI_STATISTICS_OFF = STATISTICS_OFF,
@@ -34,6 +36,7 @@ void AppUI_SetOutdoor(bool valid, float temperature, float humidity, float volta
 void AppUI_StatisticsChanged(void);
 AppUI_StatisticsMode AppUI_GetStatisticsMode(void);
 bool AppUI_IsLedEnabled(void);
+uint8_t AppUI_GetFloorSensorCount(void);
 EPD_UC8179_Status AppUI_SetFloor(uint8_t index, bool valid, float temperature);
 EPD_UC8179_Status AppUI_ProcessTouchFrame(
     uint8_t point_count,

@@ -9,11 +9,17 @@
 
 void Delay_Us(unsigned int uS)
 {
-	unsigned int temp = 0;
-	temp = uS*4;
-	while(temp)
+	uint32_t remaining = uS * (SystemCoreClock / 1000000U);
+	uint32_t reload = SysTick->LOAD + 1U;
+	uint32_t previous = SysTick->VAL;
+	while (remaining != 0U)
 	{
-		temp--;
+		uint32_t current = SysTick->VAL;
+		uint32_t elapsed = previous >= current ? previous - current :
+		                   previous + reload - current;
+		if (elapsed >= remaining) break;
+		remaining -= elapsed;
+		previous = current;
 	}
 }
 /* DS18B20 + */
@@ -91,91 +97,78 @@ bool DS18B20_ReadTemperature(GPIO_TypeDef *port, uint16_t pin, float *temperatur
 
 void Set_Pin_Output (GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin)
 {
-	GPIO_InitTypeDef GPIO_InitStruct = {0};
-	GPIO_InitStruct.Pin = GPIO_Pin;
-	GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-	GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-	HAL_GPIO_Init(GPIOx, &GPIO_InitStruct);
+	uint32_t shift = (uint32_t)__builtin_ctz((unsigned int)GPIO_Pin) * 2U;
+	GPIOx->BSRR = (uint32_t)GPIO_Pin << 16U;
+	GPIOx->OTYPER &= ~(uint32_t)GPIO_Pin;
+	GPIOx->PUPDR &= ~(3UL << shift);
+	GPIOx->MODER = (GPIOx->MODER & ~(3UL << shift)) | (1UL << shift);
 }
 
 void Set_Pin_Input (GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin)
 {
-	GPIO_InitTypeDef GPIO_InitStruct = {0};
-	GPIO_InitStruct.Pin = GPIO_Pin;
-	GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
-	GPIO_InitStruct.Pull = GPIO_PULLUP;
-	HAL_GPIO_Init(GPIOx, &GPIO_InitStruct);
+	uint32_t shift = (uint32_t)__builtin_ctz((unsigned int)GPIO_Pin) * 2U;
+	GPIOx->PUPDR = (GPIOx->PUPDR & ~(3UL << shift)) | (1UL << shift);
+	GPIOx->MODER &= ~(3UL << shift);
 }
 
 uint8_t DS18B20_Start (GPIO_TypeDef *ds18b20_GPIOx, uint16_t ds18b20_GPIO_Pin)
 {
 	uint8_t Response = 0;
-	Set_Pin_Output(ds18b20_GPIOx, ds18b20_GPIO_Pin);   // set the pin as output
-	HAL_GPIO_WritePin (ds18b20_GPIOx, ds18b20_GPIO_Pin, 0);  // pull the pin low
-	Delay_Us (480);   // delay according to datasheet
-
-	Set_Pin_Input(ds18b20_GPIOx, ds18b20_GPIO_Pin);    // set the pin as input
-	Delay_Us (80);    // delay according to datasheet
-
-	if (!(HAL_GPIO_ReadPin (ds18b20_GPIOx, ds18b20_GPIO_Pin))) Response = 1;    // if the pin is low i.e the presence pulse is detected
-	else Response = -1;
-
-	Delay_Us (480); // 480 us delay totally.
+	uint32_t primask = __get_PRIMASK();
+	__disable_irq();
+	Set_Pin_Output(ds18b20_GPIOx, ds18b20_GPIO_Pin);
+	Delay_Us(500U);
+	Set_Pin_Input(ds18b20_GPIOx, ds18b20_GPIO_Pin);
+	Delay_Us(70U);
+	if (HAL_GPIO_ReadPin(ds18b20_GPIOx, ds18b20_GPIO_Pin) == GPIO_PIN_RESET)
+		Response = 1U;
+	else
+		Response = 0xFFU;
+	__set_PRIMASK(primask);
+	Delay_Us(410U);
 
 	return Response;
 }
 
 void DS18B20_Write (GPIO_TypeDef *ds18b20_GPIOx, uint16_t ds18b20_GPIO_Pin, uint8_t data)
 {
-	Set_Pin_Output(ds18b20_GPIOx, ds18b20_GPIO_Pin);  // set as output
-
-	for (int i=0; i<8; i++)
+	for (uint8_t i = 0U; i < 8U; i++)
 	{
-
-		if ((data & (1<<i))!=0)  // if the bit is high
-		{
-			// write 1
-
-			Set_Pin_Output(ds18b20_GPIOx, ds18b20_GPIO_Pin);  // set as output
-			HAL_GPIO_WritePin (ds18b20_GPIOx, ds18b20_GPIO_Pin, 0);  // pull the pin LOW
-			Delay_Us (10);  // wait for 1 us
-
-			Set_Pin_Input(ds18b20_GPIOx, ds18b20_GPIO_Pin);  // set as input
-			Delay_Us (60);  // wait for 60 us
-		}
-
-		else  // if the bit is low
-		{
-			// write 0
-
-			Set_Pin_Output(ds18b20_GPIOx, ds18b20_GPIO_Pin);
-			HAL_GPIO_WritePin (ds18b20_GPIOx, ds18b20_GPIO_Pin, 0);  // pull the pin LOW
-			Delay_Us (60);  // wait for 60 us
-
-			Set_Pin_Input(ds18b20_GPIOx, ds18b20_GPIO_Pin);
-		}
+		bool one = (data & (1U << i)) != 0U;
+		uint32_t primask = __get_PRIMASK();
+		__disable_irq();
+		Set_Pin_Output(ds18b20_GPIOx, ds18b20_GPIO_Pin);
+		Delay_Us(one ? 3U : 65U);
+		Set_Pin_Input(ds18b20_GPIOx, ds18b20_GPIO_Pin);
+		__set_PRIMASK(primask);
+		Delay_Us(one ? 65U : 5U);
 	}
 }
 
 uint8_t DS18B20_Read (GPIO_TypeDef *ds18b20_GPIOx, uint16_t ds18b20_GPIO_Pin)
 {
-	uint8_t value=0;
+	uint8_t value = 0U;
+	uint32_t shift = (uint32_t)__builtin_ctz((unsigned int)ds18b20_GPIO_Pin) * 2U;
+	uint32_t mode_mask = 3UL << shift;
 
 	Set_Pin_Input(ds18b20_GPIOx, ds18b20_GPIO_Pin);
+	ds18b20_GPIOx->BSRR = (uint32_t)ds18b20_GPIO_Pin << 16U;
+	ds18b20_GPIOx->OTYPER &= ~(uint32_t)ds18b20_GPIO_Pin;
 
-	for (int i=0;i<8;i++)
+	for (uint8_t i = 0U; i < 8U; i++)
 	{
-		Set_Pin_Output(ds18b20_GPIOx, ds18b20_GPIO_Pin);   // set as output
-
-		HAL_GPIO_WritePin (ds18b20_GPIOx, ds18b20_GPIO_Pin, 0);  // pull the data pin LOW
-		Delay_Us (3);  // wait for > 1us
-
-		Set_Pin_Input(ds18b20_GPIOx, ds18b20_GPIO_Pin);  // set as input
-		if (HAL_GPIO_ReadPin (ds18b20_GPIOx, ds18b20_GPIO_Pin))  // if the pin is HIGH
+		uint32_t primask = __get_PRIMASK();
+		__disable_irq();
+		ds18b20_GPIOx->MODER = (ds18b20_GPIOx->MODER & ~mode_mask) | (1UL << shift);
+		Delay_Us(2U);
+		ds18b20_GPIOx->MODER &= ~mode_mask;
+		Delay_Us(3U);
+		if (HAL_GPIO_ReadPin(ds18b20_GPIOx, ds18b20_GPIO_Pin) == GPIO_PIN_SET)
 		{
-			value |= 1<<i;  // read = 1
+			value |= (uint8_t)(1U << i);
 		}
-		Delay_Us (60);  // wait for 60 us
+		__set_PRIMASK(primask);
+		Delay_Us(60U);
 	}
 	return value;
 }

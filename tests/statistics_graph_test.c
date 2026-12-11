@@ -243,9 +243,23 @@ static void run_ui_tests(void)
   CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
   CHECK(display.inverted && first_row_byte == 0x00U);
   CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  inversion_phase = 11U;
   CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  inversion_phase = 0U;
   CHECK(!display.inverted && first_row_byte == 0xFFU);
   CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  CHECK(AppUI_GetFloorSensorCount() == 8U);
+  points[0].x = 400U; points[0].y = 350U;
+  for (uint8_t expected = 0U; expected <= 8U; expected++)
+  {
+    if (expected == 0U) inversion_phase = 12U;
+    CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+    inversion_phase = 0U;
+    CHECK(AppUI_GetFloorSensorCount() == expected);
+    CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+    CHECK(AppUI_GetFloorSensorCount() == expected);
+    CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  }
   points[0].x = 770U; points[0].y = 450U;
   CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
   CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
@@ -316,6 +330,34 @@ static void run_clock_error_tests(void)
   inversion_phase = 10U;
   CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
   inversion_phase = 0U;
+}
+
+static void run_floor_position_tests(void)
+{
+  GT911_TouchPoint points[GT911_MAX_TOUCHES] = {{0}};
+  for (unsigned phase = 13U; phase <= 14U; phase++)
+  {
+    if (phase == 14U)
+    {
+      CHECK(AppUI_SetFloor(0U, true, 12.3f) == EPD_UC8179_OK);
+      CHECK(AppUI_SetFloor(1U, true, 24.5f) == EPD_UC8179_OK);
+      inversion_phase = 15U;
+      CHECK(AppUI_Update() == EPD_UC8179_OK);
+      inversion_phase = 0U;
+      CHECK(last_window[0] == 0U && last_window[1] == 32U &&
+            last_window[2] == 2U && last_window[3] == 167U &&
+            last_window[4] == 1U && last_window[5] == 188U &&
+            last_window[6] == 1U && last_window[7] == 203U);
+    }
+    CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+    points[0].x = 700U; points[0].y = 420U;
+    CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+    CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+    points[0].x = 770U; points[0].y = 450U;
+    inversion_phase = phase;
+    CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+    inversion_phase = 0U;
+  }
 }
 
 static void run_tests(void)
@@ -412,6 +454,8 @@ static void run_tests(void)
   run_inversion_tests();
   if (test_result != 0) return;
   run_clock_error_tests();
+  if (test_result != 0) return;
+  run_floor_position_tests();
   if (test_result != 0) return;
   test_result = 1;
 }

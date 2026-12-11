@@ -57,11 +57,6 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-/* DS18B20 padloszenzorok */
-#ifndef DS18B20_ENABLED_MASK
-#define DS18B20_ENABLED_MASK 0x00U
-#endif
-
 /* nRF24L01 nyugtazas */
 #define NRF_ACK_INTERVAL_MS 100U
 #define NRF_ACK_WINDOW_MS 1800U
@@ -236,64 +231,85 @@ static void set_heartbeat_led_enabled(bool enabled)
 }
 
 /* DS18B20 padloszenzorok */
-#if DS18B20_ENABLED_MASK != 0
-static void update_floor_sensors(void)
+static const struct
 {
-  static const struct
-  {
-    GPIO_TypeDef *port;
-    uint16_t pin;
-  } sensors[] =
-  {
-    // Padlo alatt, konyha, ebedlo, nappali, kanape, eloszoba, szoba, furdoszoba.
-    // A kilencedik, gepeszkamrai ertek nRF-en erkezik majd.
-    {ds18b20_1_GPIO_Port, ds18b20_1_Pin},
-    {ds18b20_2_GPIO_Port, ds18b20_2_Pin},
-    {ds18b20_3_GPIO_Port, ds18b20_3_Pin},
-    {ds18b20_4_GPIO_Port, ds18b20_4_Pin},
-    {ds18b20_5_GPIO_Port, ds18b20_5_Pin},
-    {ds18b20_6_GPIO_Port, ds18b20_6_Pin},
-    {ds18b20_7_GPIO_Port, ds18b20_7_Pin},
-    {ds18b20_8_GPIO_Port, ds18b20_8_Pin}
-  };
-  uint8_t started = 0U;
-  bool sensor_error = false;
+  GPIO_TypeDef *port;
+  uint16_t pin;
+} floor_sensors[] =
+{
+  {ds18b20_1_GPIO_Port, ds18b20_1_Pin},
+  {ds18b20_2_GPIO_Port, ds18b20_2_Pin},
+  {ds18b20_3_GPIO_Port, ds18b20_3_Pin},
+  {ds18b20_4_GPIO_Port, ds18b20_4_Pin},
+  {ds18b20_5_GPIO_Port, ds18b20_5_Pin},
+  {ds18b20_6_GPIO_Port, ds18b20_6_Pin},
+  {ds18b20_7_GPIO_Port, ds18b20_7_Pin},
+  {ds18b20_8_GPIO_Port, ds18b20_8_Pin}
+};
+static uint8_t floor_started;
+static uint8_t floor_configured_count = APP_UI_FLOOR_SENSOR_MAX;
+static uint32_t floor_conversion_start;
+static bool floor_conversion_pending;
 
-  for (uint8_t index = 0U; index < 8U; index++)
+static void start_floor_sensors(void)
+{
+  floor_started = 0U;
+  floor_conversion_pending = false;
+  for (uint8_t index = 0U; index < floor_configured_count; index++)
   {
     uint8_t bit = (uint8_t)(1U << index);
-    if (((DS18B20_ENABLED_MASK & bit) != 0U) &&
-        DS18B20_StartConversion(sensors[index].port, sensors[index].pin))
+    if (DS18B20_StartConversion(floor_sensors[index].port, floor_sensors[index].pin))
     {
-      started |= bit;
+      floor_started |= bit;
     }
   }
-  if (started != 0U)
+  if (floor_configured_count == 0U) return;
+  floor_conversion_start = HAL_GetTick();
+  floor_conversion_pending = true;
+}
+
+static void poll_floor_sensors(void)
+{
+  bool sensor_error = false;
+  uint8_t count = AppUI_GetFloorSensorCount();
+  if (count != floor_configured_count)
   {
-    HAL_Delay(800U);
-  }
-  for (uint8_t index = 0U; index < 8U; index++)
-  {
-    uint8_t bit = (uint8_t)(1U << index);
-    if ((DS18B20_ENABLED_MASK & bit) != 0U)
+    for (uint8_t index = count; index < floor_configured_count; index++)
     {
-      float temperature = 0.0f;
-      bool valid = ((started & bit) != 0U) &&
-                   DS18B20_ReadTemperature(sensors[index].port,
-                                          sensors[index].pin, &temperature);
-      if (!valid)
-      {
-        sensor_error = true;
-      }
-      if (AppUI_SetFloor(index, valid, temperature) != EPD_UC8179_OK)
+      if (AppUI_SetFloor(index, false, 0.0f) != EPD_UC8179_OK)
       {
         Error_Handler();
       }
     }
-    AppUI_SetPeripheralError(APP_UI_ERROR_DS18B20, sensor_error);
+    floor_configured_count = count;
+    AppUI_SetPeripheralError(APP_UI_ERROR_DS18B20, false);
+    start_floor_sensors();
   }
+  if (!floor_conversion_pending ||
+      (floor_started != 0U && (HAL_GetTick() - floor_conversion_start) < 800U))
+    return;
+
+  floor_conversion_pending = false;
+  for (uint8_t index = 0U; index < floor_configured_count; index++)
+  {
+    uint8_t bit = (uint8_t)(1U << index);
+    float temperature = 0.0f;
+    bool present = (floor_started & bit) != 0U;
+    bool valid = present &&
+                 DS18B20_ReadTemperature(floor_sensors[index].port,
+                                        floor_sensors[index].pin, &temperature);
+    if (present && !valid &&
+        DS18B20_Start(floor_sensors[index].port, floor_sensors[index].pin) == 1U)
+    {
+      sensor_error = true;
+    }
+    if (AppUI_SetFloor(index, valid, temperature) != EPD_UC8179_OK)
+    {
+      Error_Handler();
+    }
+  }
+  AppUI_SetPeripheralError(APP_UI_ERROR_DS18B20, sensor_error);
 }
-#endif
 
 /* USER CODE END 0 */
 
@@ -413,9 +429,7 @@ int main(void)
     BLowHum = BHighHum = (uint8_t)Humidity;
   }
   /* DS18B20 padloszenzorok */
-#if DS18B20_ENABLED_MASK != 0
-  update_floor_sensors();
-#endif
+  start_floor_sensors();
 
   // 220, 204-es poziciora kerul az akkumulator ertek megjelenitese
 
@@ -607,6 +621,7 @@ int main(void)
         }
       }
     }
+    poll_floor_sensors();
     /* RTC, szenzorok es kijelzo frissitese */
     if ((now - last_rtc_poll) >= 1000U)
     {
@@ -648,9 +663,7 @@ int main(void)
         }
 
         /* DS18B20 padloszenzorok */
-#if DS18B20_ENABLED_MASK != 0
-        update_floor_sensors();
-#endif
+        start_floor_sensors();
 
         /* nRF24L01 kulso meres */
         if (NewnRFData != 0U)

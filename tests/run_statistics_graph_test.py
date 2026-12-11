@@ -123,7 +123,7 @@ def main():
 
         detail_address = symbols["capture_detail_screen"] & ~1
         machine.hook_add(UC_HOOK_CODE, capture_detail, begin=detail_address, end=detail_address)
-        inversion = {phase: bytearray() for phase in range(1, 11)}
+        inversion = {phase: bytearray() for phase in range(1, 16)}
 
         def capture_inversion(machine, address, size, user_data):
             del address, size, user_data
@@ -149,6 +149,31 @@ def main():
             raise SystemExit("Clock settings incorrectly display an error")
         if len(inversion[9]) != 48000 or len(inversion[10]) != 48000 or inversion[9] == inversion[10]:
             raise SystemExit("Home page did not reflect the changed error")
+        if (len(inversion[11]) != 48000 or len(inversion[12]) != 48000 or
+                not any(inversion[11][y * 100 + 50:y * 100 + 53] !=
+                        inversion[12][y * 100 + 50:y * 100 + 53]
+                        for y in range(342, 366))):
+            raise SystemExit("Sensor count change is not visible on the settings page")
+        before, after = inversion[13], inversion[14]
+        if len(before) != 48000 or len(after) != 48000:
+            raise SystemExit("Missing floor sensor screen captures")
+        for start, end in ((37, 97), (120, 180)):
+            if not any((before[y * 100 + x // 8] ^ after[y * 100 + x // 8]) &
+                       (0x80 >> (x % 8)) for y in range(444, 460)
+                       for x in range(start, end)):
+                raise SystemExit(f"Floor sensor value not rendered at x={start}")
+        partial = inversion[15]
+        if len(partial) != 81 * 16:
+            raise SystemExit("Unexpected floor partial refresh size")
+        for y in range(444, 460):
+            for x in range(32, 680):
+                mask = 0x80 >> (x % 8)
+                if (partial[(y - 444) * 81 + (x - 32) // 8] ^ after[y * 100 + x // 8]) & mask:
+                    raise SystemExit(f"Floor partial refresh differs at ({x}, {y})")
+        if any((before[y * 100 + x // 8] ^ after[y * 100 + x // 8]) &
+               (0x80 >> (x % 8)) for y in range(444, 460)
+               for x in range(181, 678)):
+            raise SystemExit("Floor sensors 1/2 changed another sensor's field")
         if args.preview:
             save_png(args.preview, preview)
         if args.detail_preview:

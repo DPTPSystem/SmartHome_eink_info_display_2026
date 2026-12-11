@@ -83,6 +83,8 @@
 #define CONFIG_LED_Y_MAX        235U
 #define CONFIG_THEME_Y_MIN      255U
 #define CONFIG_THEME_Y_MAX      315U
+#define CONFIG_FLOOR_Y_MIN       325U
+#define CONFIG_FLOOR_Y_MAX       385U
 
 /* Reszletes statisztika: fejlec, ora es visszagomb */
 #define DETAIL_TITLE_X          230U
@@ -198,11 +200,12 @@ static bool statistics_dirty;
 static AppUI_StatisticsMode statistics_mode = STATISTICS_MODE;
 static bool led_enabled = true;
 static bool dark_mode;
+static uint8_t floor_sensor_count = APP_UI_FLOOR_SENSOR_MAX;
 static struct
 {
   bool valid;
   float temperature;
-} floor_measurements[8];
+} floor_measurements[APP_UI_FLOOR_SENSOR_MAX];
 static bool floor_dirty;
 static const uint16_t floor_x[] =
 {
@@ -1022,6 +1025,7 @@ static EPD_UC8179_Status draw_config_page(void)
   RTC_DateTypeDef date = {0};
   const char *mode_text = (statistics_mode == APP_UI_STATISTICS_OFF) ? "KI" :
                           (statistics_mode == APP_UI_STATISTICS_DEMO) ? "DEMO" : "LIVE";
+  char count_text[] = {(char)('0' + floor_sensor_count), '\0'};
   const struct { const char *text; uint16_t x, y; EPD_UC8179_TextSize size; } labels[] =
   {
     {"BEALLITASOK", DETAIL_TITLE_X, DETAIL_TITLE_Y, EPD_UC8179_TEXT_SIZE_16},
@@ -1031,8 +1035,10 @@ static EPD_UC8179_Status draw_config_page(void)
     {led_enabled ? "BE" : "KI", 400U, 192U, EPD_UC8179_TEXT_SIZE_24},
     {"MEGJELENES", 70U, 272U, EPD_UC8179_TEXT_SIZE_24},
     {dark_mode ? "SOTET" : "VILAGOS", 400U, 272U, EPD_UC8179_TEXT_SIZE_24},
-    {"ERINTES: VALTAS", 70U, 350U, EPD_UC8179_TEXT_SIZE_16},
-    {"UJRAINDITASKOR ALAPERTEK", 70U, 378U, EPD_UC8179_TEXT_SIZE_16},
+    {"DS18B20", 70U, 342U, EPD_UC8179_TEXT_SIZE_24},
+    {count_text, 400U, 342U, EPD_UC8179_TEXT_SIZE_24},
+    {"ERINTES: VALTAS", 70U, 398U, EPD_UC8179_TEXT_SIZE_16},
+    {"UJRAINDITASKOR ALAPERTEK", 70U, 420U, EPD_UC8179_TEXT_SIZE_16},
     {"<", DETAIL_BACK_X, DETAIL_BACK_Y, EPD_UC8179_TEXT_SIZE_32}
   };
   EPD_UC8179_Status status;
@@ -1094,6 +1100,9 @@ static EPD_UC8179_Status adjust_config(const GT911_TouchPoint *point)
     if (status != EPD_UC8179_OK) return status;
     dark_mode = !dark_mode;
   }
+  else if (point->y >= CONFIG_FLOOR_Y_MIN && point->y <= CONFIG_FLOOR_Y_MAX)
+    floor_sensor_count = floor_sensor_count == APP_UI_FLOOR_SENSOR_MAX ? 0U :
+                         (uint8_t)(floor_sensor_count + 1U);
   else return EPD_UC8179_OK;
   return draw_config_page();
 }
@@ -1528,6 +1537,7 @@ void AppUI_StatisticsChanged(void)
 
 AppUI_StatisticsMode AppUI_GetStatisticsMode(void) { return statistics_mode; }
 bool AppUI_IsLedEnabled(void) { return led_enabled; }
+uint8_t AppUI_GetFloorSensorCount(void) { return floor_sensor_count; }
 
 void AppUI_SetIndoor(bool valid, float temperature, float humidity)
 {
@@ -1548,7 +1558,7 @@ void AppUI_SetOutdoor(bool valid, float temperature, float humidity, float volta
 
 EPD_UC8179_Status AppUI_SetFloor(uint8_t index, bool valid, float temperature)
 {
-  if (index >= 8U)
+  if (index >= APP_UI_FLOOR_SENSOR_MAX)
   {
     return EPD_UC8179_INVALID_ARGUMENT;
   }

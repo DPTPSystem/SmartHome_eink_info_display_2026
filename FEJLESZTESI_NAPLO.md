@@ -142,3 +142,20 @@ Ez az oldal a projekt fejlesztéséről folytatott beszélgetés és a kapcsoló
 ## Órabeállítás hibamező nélkül — 2026-12-10
 
 72. Az óra- és dátumbeállító oldalon a hibamező nem jelenik meg és nem frissül. A hibaállapotok továbbra is változhatnak, és a kezdőlapra visszatérve láthatók. ARM-emulátoron mindhárom indulási móddal sikeres a képernyő és a hibaváltozások tesztje; a Debug build 116 572 B text, 36 B data és 6 952 B BSS.
+
+## DS18B20-lekérdezés — 2026-12-11
+
+73. A nyolc DS18B20-bemenet induláskor és percenként lekérdezést kap. A szenzorok párhuzamos konverziója alatt a főciklus nem várakozik; a nem válaszoló szenzor helyén `--` jelenik meg hibajelzés nélkül. A válaszoló szenzor hibás adata továbbra is hibajelzést ad.
+74. A Debug build 118 404 B text, 36 B data és 6 960 B BSS. ARM-emulátoros teszt ellenőrizte a négy jelenlévő és négy hiányzó szenzort, a nyolc bemenetet, a konverziós várakozást, a leolvasási hibát és a szenzor eltűnését. A bekötés és a meglévő szoftveres egyvezetékes időzítés fizikai ellenőrzése hátravan.
+
+## Állítható DS18B20-szenzorszám — 2026-12-11
+
+75. A beállítóoldalon érintéssel 0–8 között léptethető a DS18B20-szenzorok száma. Az alapérték 8, újraindításkor visszaáll. A rendszer az 1. bemenettől folyamatosan, csak a megadott számú szenzort olvassa; nullánál nem indít mérést és törli a DS18B20-hibát.
+76. A beállítás módosítása megszakítja a korábbi függő konverzió feldolgozását, törli a kikapcsolt értékeket, és nem nulla értéknél új mérést indít. ARM-emulátoron sikeres a beállítás körbeléptetése és a 0/4 szenzoros működés tesztje. A Debug build 118 708 B text, 36 B data és 6 960 B BSS; a fizikai próba hátravan.
+
+## DS18B20 GPIO-időzítés — 2026-12-11
+
+77. Az 1. és 2. bemenet PB12 és PB13; a projektben nincs másik perifériához rendelve. A korábbi HAL GPIO-konfiguráció futása a lábszámmal nőtt: az ARM-emulátoros mérésben az olvasási résben PB5-nél 497, PB12-nél 651, PB13-nál 673 utasítás telt el a lehúzás és a mintavétel hívása között. Ez időzítési kockázat, és lehetséges magyarázat a hibára, de önmagában nem hardveres bizonyíték.
+78. A driver közvetlenül váltja a GPIO irányát, SysTick-alapú késleltetést és az időkritikus részeknél megszakításvédelmet használ. ARM-emuláción PB5/PB8/PB12/PB13 lábakkal, Debug és optimalizált fordítással sikeres a kommunikációs és CRC-teszt; a szimulált idő nem helyettesíti a valós hullámforma mérését.
+79. Az első két szenzor megjelenítési helye `(37,444)` és `(120,444)`; a teljes és részleges képernyőfrissítés emulátoros ellenőrzése sikeres. A Debug build 119 032 B text, 36 B data és 6 960 B BSS. A módosított driver és a tényleges impulzusidőzítések fizikai próbája hátravan.
+80. A projektgazda visszajelzése szerint a módosított driverrel a szenzorok olvashatók. A tényleges impulzusidőzítések műszeres mérése nem történt meg.
