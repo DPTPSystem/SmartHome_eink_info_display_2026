@@ -168,3 +168,4 @@ Ez az oldal a projekt fejlesztéséről folytatott beszélgetés és a kapcsoló
 ## Géphelyiségi rádiós mérések
 
 83. A kültéri AM2320 és legfeljebb hat DS18B20 adata külön azonosított, 16 bájtos csomagban jut a beltérire; a nyugtázásig ismétlődik. A négy szivattyúérték és a két felső abszolút különbsége megjelenik. A két Debug build, a csomag-, kijelzés- és rádióállapot-teszt, valamint a beltéri runtime- és DS18B20-regresszió sikeres. A kültéri eszközön az AM2320 és négy DS18B20 érvényes értékét debuggerrel ellenőriztük; az eszköz nyugtára várt, miközben a beltérin még a régi firmware futott. A teljes rádiós adás-vétel és kijelzés két eszközös próbája még hátravan.
+84. A projektgazda megerősítette, hogy a két eszköz együtt tökéletesen működik, és a vett adatok megjelennek a kijelzőn.
