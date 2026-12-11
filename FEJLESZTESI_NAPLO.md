@@ -43,7 +43,7 @@ Ez az oldal a projekt fejlesztéséről folytatott beszélgetés és a kapcsoló
 ## Első oldal háttérképe és mezői — 2026-12-04
 
 19. A feltöltött `IMG/bg800x480.bmp` 800×480-as, fekete-fehér palettájú kép; 48 000 bájtos, MSB-first 1 bites C-tömb készült belőle a UC8179 driver formátumához.
-![Parciális frissítés](https://github.com/DPTPSystem/SmartHome_eink_info_display_2026/blob/master/IMG/alap_hatter.jpg "Parciális frissítés")
+![Alap háttér](https://github.com/DPTPSystem/SmartHome_eink_info_display_2026/blob/master/IMG/alap_hatter.jpg "Háttér")
 20. Az első oldal a háttérképet és a mezőket egy teljes frissítéssel rajzolja ki. A háttér bitmapre mutató oldalháttér-regisztráció lehetővé teszi, hogy a későbbi részleges frissítés az eredeti képből építse újra az érintett területet.
 21. A `main.c` a megadott idő-, dátum-, hőmérséklet-, páratartalom- és szabad szövegkoordinátákon tesztértékeket rajzol. Ezek még nem RTC- vagy szenzoradatok. A kilenc alsó hőmérsékletmező 34 pixeles, a fő mérési mezők 60 pixeles keretet kapnak.
 22. A GT911 még nincs bekötve; a két megadott gombterület TODO-kommentként szerepel a `main.c`-ben.
