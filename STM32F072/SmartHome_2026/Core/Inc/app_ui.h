@@ -33,6 +33,8 @@ EPD_UC8179_Status AppUI_Init(EPD_UC8179 *display, RTC_HandleTypeDef *rtc);
 void AppUI_SetPeripheralError(AppUI_PeripheralError error, bool active);
 void AppUI_SetIndoor(bool valid, float temperature, float humidity);
 void AppUI_SetOutdoor(bool valid, float temperature, float humidity, float voltage);
+void AppUI_SetMachine(bool am_valid, float temperature, float humidity, float voltage,
+                      const bool sensor_valid[4], const float sensor_temperature[4]);
 void AppUI_StatisticsChanged(void);
 AppUI_StatisticsMode AppUI_GetStatisticsMode(void);
 bool AppUI_IsLedEnabled(void);

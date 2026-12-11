@@ -164,3 +164,7 @@ Ez az oldal a projekt fejlesztéséről folytatott beszélgetés és a kapcsoló
 
 81. A kültéri projekt CubeIDE Debug buildje sikeres: 7 896 B text, 20 B data és 1 852 B BSS. A firmware a projektgazda által megerősített kültéri eszközre ST-LINK-en felkerült, a visszaellenőrzés sikerült.
 82. A VS Code-ban külön beltéri és kültéri build/debug konfiguráció készült. A kültéri eszközön az ST-LINK GDB-szerverrel a `main` töréspont és a forrássoros léptetés sikeres; a projektgazda a VS Code-ból indított fordítást és debugolást is sikeresen kipróbálta. A cél-ST-LINK nincs automatikusan egységhez kötve, ezért csak a kiválasztott eszköz programozója legyen csatlakoztatva.
+
+## Géphelyiségi rádiós mérések
+
+83. A kültéri AM2320 és legfeljebb hat DS18B20 adata külön azonosított, 16 bájtos csomagban jut a beltérire; a nyugtázásig ismétlődik. A négy szivattyúérték és a két felső abszolút különbsége megjelenik. A két Debug build, a csomag-, kijelzés- és rádióállapot-teszt, valamint a beltéri runtime- és DS18B20-regresszió sikeres. A kültéri eszközön az AM2320 és négy DS18B20 érvényes értékét debuggerrel ellenőriztük; az eszköz nyugtára várt, miközben a beltérin még a régi firmware futott. A teljes rádiós adás-vétel és kijelzés két eszközös próbája még hátravan.

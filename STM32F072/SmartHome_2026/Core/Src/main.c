@@ -43,6 +43,8 @@
 #include "am2320.h"
 #include "ds18b20.h"
 #include "nRF24L01.h"
+#include "machine_packet.h"
+#include <string.h>
 #include "app_ui.h"
 #include "flash.h"
 #include "statistics.h"
@@ -87,6 +89,8 @@ static uint32_t statistics_last_retry;
 /* nRF24L01 kulso allomas */
 uint8_t RxData[RF_PAYLOAD];
 uint8_t TxData[RF_PAYLOAD];
+static uint8_t outdoor_data[RF_PAYLOAD];
+_Static_assert(MACHINE_PACKET_SIZE == RF_PAYLOAD, "Radio payload size mismatch");
 
 // Nap(datum), kulso legmagasabb ho, kulso legalacsonyabb ho, kulso lemgasabb para, kulso legalacsonyabb para
 // belso legmagasabb ho, belso legalacsonyabb ho, belso lemgasabb para, belso legalacsonyabb para
@@ -527,33 +531,48 @@ int main(void)
       }
       else
       {
-        AppUI_SetPeripheralError(APP_UI_ERROR_NRF_RX, false);
-        NewnRFData = 1U;
-        SaveFlag = 1U;
-        last_nrf_receive = HAL_GetTick();
-        if (AppUI_GetStatisticsMode() == APP_UI_STATISTICS_LIVE)
+        MachinePacket machine;
+        bool is_machine = RxData[0] == MACHINE_PACKET_MAGIC;
+        bool valid = !is_machine || machine_packet_decode(RxData, &machine);
+        AppUI_SetPeripheralError(APP_UI_ERROR_NRF_RX, !valid);
+        if (valid)
         {
-          RTC_TimeTypeDef sample_time = {0};
-          RTC_DateTypeDef sample_date = {0};
-          float sample_temperature, sample_humidity, sample_voltage;
-          if ((HAL_RTC_GetTime(&hrtc, &sample_time, RTC_FORMAT_BIN) != HAL_OK) ||
-              (HAL_RTC_GetDate(&hrtc, &sample_date, RTC_FORMAT_BIN) != HAL_OK))
+          memset(TxData, 0, sizeof(TxData));
+          if (is_machine)
           {
-            Error_Handler();
+            AppUI_SetMachine(machine.am_valid, machine.temperature, machine.humidity,
+                             machine.voltage, machine.sensor_valid, machine.sensor_temperature);
+            machine_packet_ack(TxData, machine.sequence);
           }
-          if (update_statistics_clock(&sample_date, &sample_time) &&
-              decode_outdoor_packet(RxData, &sample_temperature, &sample_humidity, &sample_voltage))
+          else
           {
-            if (Statistics_RecordOutdoor(sample_temperature, sample_humidity))
+            memcpy(outdoor_data, RxData, sizeof(outdoor_data));
+            NewnRFData = 1U;
+            SaveFlag = 1U;
+            if (AppUI_GetStatisticsMode() == APP_UI_STATISTICS_LIVE)
             {
-              AppUI_StatisticsChanged();
+              RTC_TimeTypeDef sample_time = {0};
+              RTC_DateTypeDef sample_date = {0};
+              float sample_temperature, sample_humidity, sample_voltage;
+              if ((HAL_RTC_GetTime(&hrtc, &sample_time, RTC_FORMAT_BIN) != HAL_OK) ||
+                  (HAL_RTC_GetDate(&hrtc, &sample_date, RTC_FORMAT_BIN) != HAL_OK))
+              {
+                Error_Handler();
+              }
+              if (update_statistics_clock(&sample_date, &sample_time) &&
+                  decode_outdoor_packet(RxData, &sample_temperature, &sample_humidity, &sample_voltage))
+              {
+                if (Statistics_RecordOutdoor(sample_temperature, sample_humidity))
+                  AppUI_StatisticsChanged();
+              }
             }
           }
-        }
-        if (!nrf_ack_pending)
-        {
-          last_nrf_ack = last_nrf_receive - NRF_ACK_INTERVAL_MS;
-          nrf_ack_pending = true;
+          last_nrf_receive = HAL_GetTick();
+          if (!nrf_ack_pending)
+          {
+            last_nrf_ack = last_nrf_receive - NRF_ACK_INTERVAL_MS;
+            nrf_ack_pending = true;
+          }
         }
       }
     }
@@ -671,7 +690,7 @@ int main(void)
           float outdoor_temperature = 0.0f;
           float outdoor_humidity = 0.0f;
           float outdoor_voltage = 0.0f;
-          bool outdoor_valid = decode_outdoor_packet(RxData, &outdoor_temperature,
+          bool outdoor_valid = decode_outdoor_packet(outdoor_data, &outdoor_temperature,
                                                      &outdoor_humidity, &outdoor_voltage);
           AppUI_SetOutdoor(outdoor_valid, outdoor_temperature, outdoor_humidity,
                            outdoor_voltage);

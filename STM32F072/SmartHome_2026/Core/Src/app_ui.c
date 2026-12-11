@@ -38,7 +38,7 @@
 #define ERROR_TEXT_WIDTH        180U
 #define ERROR_LARGE_LINES       5U
 
-/* Kezdolap: hoszivattyu tesztertekek */
+/* Kezdolap: hoszivattyu meresek */
 #define HOME_PUMP_LEFT_X        600U
 #define HOME_PUMP_RIGHT_X       670U
 #define HOME_PUMP_TOP_Y         250U
@@ -194,6 +194,13 @@ static struct
   float outdoor_temperature;
   float outdoor_humidity;
   float outdoor_voltage;
+  bool machine_am_valid;
+  bool machine_valid;
+  float machine_temperature;
+  float machine_humidity;
+  float machine_voltage;
+  bool pump_valid[4];
+  float pump_temperature[4];
 } measurements;
 static bool measurements_dirty;
 static bool statistics_dirty;
@@ -361,10 +368,9 @@ static EPD_UC8179_Status draw_measurement_fields(void)
     {HOME_OUTDOOR_TEMP_X, HOME_OUTDOOR_TEMP_Y, measurements.outdoor_valid, measurements.outdoor_temperature, 1U},
     {HOME_OUTDOOR_HUM_X, HOME_OUTDOOR_HUM_Y, measurements.outdoor_valid, measurements.outdoor_humidity, 1U},
     {HOME_OUTDOOR_BATTERY_X, HOME_OUTDOOR_BATTERY_Y, measurements.outdoor_valid, measurements.outdoor_voltage, 2U},
-    /* A gepeszeti meresek adatforrasa meg nincs bekotve. */
-    {HOME_ENGINE_TEMP_X, HOME_ENGINE_TEMP_Y, false, 0.0f, 1U},
-    {HOME_ENGINE_HUM_X, HOME_ENGINE_HUM_Y, false, 0.0f, 1U},
-    {HOME_ENGINE_BATTERY_X, HOME_ENGINE_BATTERY_Y, false, 0.0f, 2U}
+    {HOME_ENGINE_TEMP_X, HOME_ENGINE_TEMP_Y, measurements.machine_am_valid, measurements.machine_temperature, 1U},
+    {HOME_ENGINE_HUM_X, HOME_ENGINE_HUM_Y, measurements.machine_am_valid, measurements.machine_humidity, 1U},
+    {HOME_ENGINE_BATTERY_X, HOME_ENGINE_BATTERY_Y, measurements.machine_valid, measurements.machine_voltage, 2U}
   };
 
   for (uint8_t index = 0U; index < (uint8_t)(sizeof(fields) / sizeof(fields[0])); index++)
@@ -389,6 +395,36 @@ static EPD_UC8179_Status draw_measurement_fields(void)
     {
       return status;
     }
+  }
+  return EPD_UC8179_OK;
+}
+
+static EPD_UC8179_Status draw_pump_fields(void)
+{
+  float difference = measurements.pump_temperature[0] - measurements.pump_temperature[1];
+  const struct
+  {
+    uint16_t x, y, width;
+    EPD_UC8179_TextSize size;
+    bool valid;
+    float value;
+  } fields[] =
+  {
+    {HOME_PUMP_LEFT_X, HOME_PUMP_TOP_Y, HOME_PUMP_VALUE_WIDTH, EPD_UC8179_TEXT_SIZE_16, measurements.pump_valid[0], measurements.pump_temperature[0]},
+    {HOME_PUMP_RIGHT_X, HOME_PUMP_TOP_Y, HOME_PUMP_VALUE_WIDTH, EPD_UC8179_TEXT_SIZE_16, measurements.pump_valid[1], measurements.pump_temperature[1]},
+    {HOME_PUMP_LEFT_X, HOME_PUMP_BOTTOM_Y, HOME_PUMP_VALUE_WIDTH, EPD_UC8179_TEXT_SIZE_16, measurements.pump_valid[2], measurements.pump_temperature[2]},
+    {HOME_PUMP_RIGHT_X, HOME_PUMP_BOTTOM_Y, HOME_PUMP_VALUE_WIDTH, EPD_UC8179_TEXT_SIZE_16, measurements.pump_valid[3], measurements.pump_temperature[3]},
+    {HOME_PUMP_FLOW_X, HOME_PUMP_FLOW_Y, HOME_PUMP_FLOW_WIDTH, EPD_UC8179_TEXT_SIZE_8, measurements.pump_valid[0] && measurements.pump_valid[1], difference < 0.0f ? -difference : difference}
+  };
+  for (uint8_t i = 0U; i < (uint8_t)(sizeof(fields) / sizeof(fields[0])); ++i)
+  {
+    EPD_UC8179_Status status = fields[i].valid ?
+        EPD_UC8179_DrawFloatField(epd_display, fields[i].value, 1U, fields[i].x,
+                                 fields[i].y, fields[i].width, fields[i].size,
+                                 EPD_UC8179_COLOR_BLACK) :
+        EPD_UC8179_DrawTextField(epd_display, "--", fields[i].x, fields[i].y,
+                                fields[i].width, fields[i].size, EPD_UC8179_COLOR_BLACK);
+    if (status != EPD_UC8179_OK) return status;
   }
   return EPD_UC8179_OK;
 }
@@ -550,6 +586,11 @@ static EPD_UC8179_Status refresh_clock_fields(const RTC_TimeTypeDef *time,
     return status;
   }
   status = draw_measurement_fields();
+  if (status != EPD_UC8179_OK)
+  {
+    return status;
+  }
+  status = draw_pump_fields();
   if (status != EPD_UC8179_OK)
   {
     return status;
@@ -821,22 +862,6 @@ static EPD_UC8179_Status draw_first_page(void)
   RTC_DateTypeDef current_date = {0};
   char time_text[6];
   char date_text[32];
-  /* The remaining heat-pump values are still demonstration readings. */
-  static const struct
-  {
-    uint16_t x;
-    uint16_t y;
-    uint16_t width;
-    EPD_UC8179_TextSize size;
-    float value;
-  } values[] =
-  {
-    {HOME_PUMP_LEFT_X, HOME_PUMP_TOP_Y, HOME_PUMP_VALUE_WIDTH, EPD_UC8179_TEXT_SIZE_16, 28.5f},
-    {HOME_PUMP_LEFT_X, HOME_PUMP_BOTTOM_Y, HOME_PUMP_VALUE_WIDTH, EPD_UC8179_TEXT_SIZE_16, 33.2f},
-    {HOME_PUMP_RIGHT_X, HOME_PUMP_TOP_Y, HOME_PUMP_VALUE_WIDTH, EPD_UC8179_TEXT_SIZE_16, 24.7f},
-    {HOME_PUMP_RIGHT_X, HOME_PUMP_BOTTOM_Y, HOME_PUMP_VALUE_WIDTH, EPD_UC8179_TEXT_SIZE_16, 26.2f},
-    {HOME_PUMP_FLOW_X, HOME_PUMP_FLOW_Y, HOME_PUMP_FLOW_WIDTH, EPD_UC8179_TEXT_SIZE_8, 1.5f}
-  };
   EPD_UC8179_Status status;
 
   read_current_rtc(&current_time, &current_date);
@@ -901,23 +926,8 @@ static EPD_UC8179_Status draw_first_page(void)
   {
     return status;
   }
-  for (uint8_t index = 0U;
-       index < (uint8_t)(sizeof(values) / sizeof(values[0]));
-       index++)
-  {
-    status = EPD_UC8179_DrawFloatField(epd_display,
-                                       values[index].value,
-                                       1U,
-                                       values[index].x,
-                                       values[index].y,
-                                       values[index].width,
-                                       values[index].size,
-                                       EPD_UC8179_COLOR_BLACK);
-    if (status != EPD_UC8179_OK)
-    {
-      return status;
-    }
-  }
+  status = draw_pump_fields();
+  if (status != EPD_UC8179_OK) return status;
 
   status = EPD_UC8179_Refresh(epd_display);
   if (status == EPD_UC8179_OK)
@@ -1553,6 +1563,22 @@ void AppUI_SetOutdoor(bool valid, float temperature, float humidity, float volta
   measurements.outdoor_temperature = temperature;
   measurements.outdoor_humidity = humidity;
   measurements.outdoor_voltage = voltage;
+  measurements_dirty = true;
+}
+
+void AppUI_SetMachine(bool am_valid, float temperature, float humidity, float voltage,
+                      const bool sensor_valid[4], const float sensor_temperature[4])
+{
+  measurements.machine_valid = true;
+  measurements.machine_am_valid = am_valid;
+  measurements.machine_temperature = temperature;
+  measurements.machine_humidity = humidity;
+  measurements.machine_voltage = voltage;
+  for (uint8_t i = 0U; i < 4U; ++i)
+  {
+    measurements.pump_valid[i] = sensor_valid[i];
+    measurements.pump_temperature[i] = sensor_temperature[i];
+  }
   measurements_dirty = true;
 }
 

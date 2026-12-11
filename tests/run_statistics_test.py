@@ -14,13 +14,18 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--toolchain", default="", help="ARM GCC bin directory")
     parser.add_argument("--runtime", action="store_true", help="Test runtime settings gating")
+    parser.add_argument("--machine-packet", action="store_true", help="Test machine-room packet")
+    parser.add_argument("--outdoor-runtime", action="store_true", help="Test outdoor measurements and radio")
+    parser.add_argument("--machine-display", action="store_true", help="Test machine-room display fields")
     args = parser.parse_args()
     gcc = str(Path(args.toolchain) / "arm-none-eabi-gcc")
     nm = str(Path(args.toolchain) / "arm-none-eabi-nm")
     root = Path(__file__).resolve().parents[1]
-    project = root / "STM32F072" / "SmartHome_2026"
+    project = root / "STM32F072" / ("SmartHome_Outdoor_2026" if args.outdoor_runtime
+                                   else "SmartHome_2026")
     inc = [
         project / "Core" / "Inc",
+        project / "Core" / "Src",
         project / "Drivers" / "BSP" / "EPD" / "UC8179",
         project / "Drivers" / "BSP" / "EPD" / "Platform" / "STM32F0",
         project / "Drivers" / "STM32F0xx_HAL_Driver" / "Inc",
@@ -30,7 +35,19 @@ def main():
     ]
     with tempfile.TemporaryDirectory(prefix="statistics-test-") as temp:
         elf = Path(temp) / "test.elf"
-        sources = ([root / "tests" / "settings_runtime_test.c"] if args.runtime else
+        if args.machine_packet:
+            indoor = project / "Core" / "Inc" / "machine_packet.h"
+            outdoor = root / "STM32F072" / "SmartHome_Outdoor_2026" / "Core" / "Inc" / "machine_packet.h"
+            if indoor.read_bytes() != outdoor.read_bytes():
+                raise SystemExit("Indoor and outdoor packet headers differ")
+            indoor_radio = project / "Core" / "Inc" / "nRF24L01.h"
+            outdoor_radio = outdoor.with_name("nRF24L01.h")
+            if indoor_radio.read_bytes() != outdoor_radio.read_bytes():
+                raise SystemExit("Indoor and outdoor radio headers differ")
+        sources = ([root / "tests" / "machine_display_test.c"] if args.machine_display else
+                   [root / "tests" / "outdoor_runtime_test.c"] if args.outdoor_runtime else
+                   [root / "tests" / "machine_packet_test.c"] if args.machine_packet else
+                   [root / "tests" / "settings_runtime_test.c"] if args.runtime else
                    [root / "tests" / "statistics_test.c",
                     project / "Core" / "Src" / "statistics.c",
                     project / "Core" / "Src" / "flash.c"])
@@ -70,8 +87,14 @@ def main():
                           count=500_000_000)
         result = struct.unpack("<i", machine.mem_read(symbols["test_result"], 4))[0]
         if result != 1:
-            raise SystemExit(f"Statistics test failed at C line {result}")
-        if args.runtime:
+            raise SystemExit(f"Test failed at C line {result}")
+        if args.machine_display:
+            print("PASS: machine display positions, absolute difference and missing readings")
+        elif args.outdoor_runtime:
+            print("PASS: outdoor sensors, packet retries, acknowledgements and radio recovery")
+        elif args.machine_packet:
+            print("PASS: packet vectors, sensor validity, corrupt data and matching acknowledgements")
+        elif args.runtime:
             print("PASS: runtime settings, LED and eight-sensor polling")
         else:
             print("PASS: measurements, recovery, interrupted writes, rollover and 31-day window")

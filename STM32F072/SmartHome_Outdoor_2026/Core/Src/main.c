@@ -21,6 +21,10 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "am2320.h"
+#include "ds18b20.h"
+#include "machine_packet.h"
+#include "nRF24L01.h"
 
 /* USER CODE END Includes */
 
@@ -31,6 +35,19 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+#define OUTDOOR_SENSOR_COUNT 4U
+#define MEASUREMENT_INTERVAL_MINUTES 1U
+#define MEASUREMENT_INTERVAL_MS (MEASUREMENT_INTERVAL_MINUTES * 60000UL)
+#define RADIO_RETRY_MS 600U
+#define RADIO_INIT_RETRY_MS 5000U
+#define SENSOR_CONVERSION_MS 800U
+
+_Static_assert(OUTDOOR_SENSOR_COUNT >= 1U && OUTDOOR_SENSOR_COUNT <= 6U,
+               "OUTDOOR_SENSOR_COUNT must be between 1 and 6");
+_Static_assert(MEASUREMENT_INTERVAL_MINUTES >= 1U &&
+               MEASUREMENT_INTERVAL_MINUTES <= 71582U,
+               "Invalid measurement interval");
+_Static_assert(MACHINE_PACKET_SIZE == RF_PAYLOAD, "Radio payload size mismatch");
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -45,6 +62,27 @@ SPI_HandleTypeDef hspi1;
 SPI_HandleTypeDef hspi2;
 
 /* USER CODE BEGIN PV */
+static Am2320_HandleTypeDef am2320;
+static MachinePacket measurement;
+static uint8_t radio_packet[MACHINE_PACKET_SIZE];
+static bool radio_ready;
+static bool awaiting_ack;
+static bool conversion_pending;
+static uint32_t last_measurement;
+static uint32_t conversion_started;
+static uint32_t last_radio_retry;
+static uint32_t last_transmit;
+
+static GPIO_TypeDef *const sensor_ports[MACHINE_SENSOR_COUNT] =
+{
+  ds18b20_1_GPIO_Port, ds18b20_2_GPIO_Port, ds18b20_3_GPIO_Port,
+  ds18b20_4_GPIO_Port, ds18b20_5_GPIO_Port, ds18b20_6_GPIO_Port
+};
+static const uint16_t sensor_pins[MACHINE_SENSOR_COUNT] =
+{
+  ds18b20_1_Pin, ds18b20_2_Pin, ds18b20_3_Pin,
+  ds18b20_4_Pin, ds18b20_5_Pin, ds18b20_6_Pin
+};
 
 /* USER CODE END PV */
 
@@ -60,6 +98,74 @@ static void MX_SPI1_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+static void start_measurement(void)
+{
+  measurement.am_valid =
+      am2320_GetTemperatureAndHumidity(&am2320, &measurement.temperature,
+                                       &measurement.humidity) == 0U;
+  for (uint8_t i = 0U; i < MACHINE_SENSOR_COUNT; ++i)
+  {
+    measurement.sensor_valid[i] = i < OUTDOOR_SENSOR_COUNT &&
+        DS18B20_StartConversion(sensor_ports[i], sensor_pins[i]);
+  }
+  conversion_started = HAL_GetTick();
+  conversion_pending = true;
+}
+
+static void finish_measurement(void)
+{
+  for (uint8_t i = 0U; i < OUTDOOR_SENSOR_COUNT; ++i)
+  {
+    if (measurement.sensor_valid[i])
+      measurement.sensor_valid[i] = DS18B20_ReadTemperature(
+          sensor_ports[i], sensor_pins[i], &measurement.sensor_temperature[i]);
+  }
+  measurement.voltage = 3.6f;
+  measurement.sequence ^= MACHINE_SEQUENCE;
+  machine_packet_encode(radio_packet, &measurement);
+  awaiting_ack = true;
+  last_transmit = HAL_GetTick() - RADIO_RETRY_MS;
+  conversion_pending = false;
+}
+
+static bool sensors_ok(void)
+{
+  if (!measurement.am_valid) return false;
+  for (uint8_t i = 0U; i < OUTDOOR_SENSOR_COUNT; ++i)
+    if (!measurement.sensor_valid[i]) return false;
+  return true;
+}
+
+static void poll_radio(void)
+{
+  uint32_t now = HAL_GetTick();
+  if (!radio_ready && (now - last_radio_retry) >= RADIO_INIT_RETRY_MS)
+  {
+    radio_ready = NRF24_Init();
+    last_radio_retry = HAL_GetTick();
+  }
+  if (radio_ready && HAL_GPIO_ReadPin(nRF_IRQ_GPIO_Port, nRF_IRQ_Pin) == GPIO_PIN_RESET)
+  {
+    uint8_t ack[RF_PAYLOAD];
+    if (!NRF24_Receive(ack))
+    {
+      radio_ready = false;
+      last_radio_retry = HAL_GetTick();
+    }
+    else if (awaiting_ack && machine_packet_ack_matches(ack, measurement.sequence))
+      awaiting_ack = false;
+  }
+  now = HAL_GetTick();
+  if (radio_ready && awaiting_ack && (now - last_transmit) >= RADIO_RETRY_MS)
+  {
+    if (!NRF24_Transmit(radio_packet) || !NRF24_Listen())
+    {
+      radio_ready = false;
+      last_radio_retry = HAL_GetTick();
+    }
+    last_transmit = HAL_GetTick();
+  }
+}
 
 /* USER CODE END 0 */
 
@@ -95,6 +201,14 @@ int main(void)
   MX_SPI2_Init();
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
+  for (uint8_t i = 0U; i < MACHINE_SENSOR_COUNT; ++i)
+    Set_Pin_Input(sensor_ports[i], sensor_pins[i]);
+  HAL_GPIO_WritePin(nRF_CSN_GPIO_Port, nRF_CSN_Pin, GPIO_PIN_SET);
+  am2320 = am2320_Init(&hi2c1, AM2320_ADDRESS);
+  radio_ready = NRF24_Init();
+  last_radio_retry = HAL_GetTick();
+  start_measurement();
+  last_measurement = HAL_GetTick();
 
   /* USER CODE END 2 */
 
@@ -102,8 +216,21 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-	  HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
-	  HAL_Delay(500);
+    uint32_t now = HAL_GetTick();
+    if (!conversion_pending && (now - last_measurement) >= MEASUREMENT_INTERVAL_MS)
+    {
+      start_measurement();
+      last_measurement = HAL_GetTick();
+    }
+    if (conversion_pending && (HAL_GetTick() - conversion_started) >= SENSOR_CONVERSION_MS)
+      finish_measurement();
+
+    poll_radio();
+    HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin,
+                      (!radio_ready || awaiting_ack ||
+                       (!conversion_pending && !sensors_ok())) ?
+                      GPIO_PIN_SET : GPIO_PIN_RESET);
+    HAL_Delay(10U);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
