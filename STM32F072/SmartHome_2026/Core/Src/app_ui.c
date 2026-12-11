@@ -43,7 +43,7 @@
 #define HOME_PUMP_RIGHT_X       670U
 #define HOME_PUMP_TOP_Y         250U
 #define HOME_PUMP_BOTTOM_Y      368U
-#define HOME_PUMP_FLOW_X        648U
+#define HOME_PUMP_FLOW_X        647U
 #define HOME_PUMP_FLOW_Y        310U
 #define HOME_PUMP_VALUE_WIDTH   60U
 #define HOME_PUMP_FLOW_WIDTH    30U
@@ -203,6 +203,7 @@ static struct
   float pump_temperature[4];
 } measurements;
 static bool measurements_dirty;
+static bool pump_dirty;
 static bool statistics_dirty;
 static AppUI_StatisticsMode statistics_mode = STATISTICS_MODE;
 static bool led_enabled = true;
@@ -590,11 +591,6 @@ static EPD_UC8179_Status refresh_clock_fields(const RTC_TimeTypeDef *time,
   {
     return status;
   }
-  status = draw_pump_fields();
-  if (status != EPD_UC8179_OK)
-  {
-    return status;
-  }
   status = draw_error_status();
   if (status != EPD_UC8179_OK)
   {
@@ -630,6 +626,16 @@ static EPD_UC8179_Status update_clock_display(void)
     remember_displayed_rtc(&current_time, &current_date);
     measurements_dirty = false;
     error_dirty = false;
+  }
+  if (pump_dirty)
+  {
+    status = EPD_UC8179_BeginFrame(epd_display, EPD_UC8179_COLOR_WHITE);
+    if (status != EPD_UC8179_OK) return status;
+    status = draw_pump_fields();
+    if (status != EPD_UC8179_OK) return status;
+    status = EPD_UC8179_RefreshPartial(epd_display);
+    if (status != EPD_UC8179_OK) return status;
+    pump_dirty = false;
   }
   if (statistics_mode == APP_UI_STATISTICS_LIVE && (statistics_dirty || refresh_date))
   {
@@ -934,6 +940,7 @@ static EPD_UC8179_Status draw_first_page(void)
   {
     remember_displayed_rtc(&current_time, &current_date);
     measurements_dirty = false;
+    pump_dirty = false;
     floor_dirty = false;
     error_dirty = false;
     statistics_dirty = false;
@@ -1580,6 +1587,7 @@ void AppUI_SetMachine(bool am_valid, float temperature, float humidity, float vo
     measurements.pump_temperature[i] = sensor_temperature[i];
   }
   measurements_dirty = true;
+  pump_dirty = true;
 }
 
 EPD_UC8179_Status AppUI_SetFloor(uint8_t index, bool valid, float temperature)

@@ -81,6 +81,8 @@ Mindkét egység azonos címet, 1-es rádiócsatornát, 250 kbit/s sebességet �
 
 A projektgazda visszajelzése szerint a két eszköz közötti gépházi adás-vétel és az adatok kijelzése sikeresen működik.
 
+Az óra és a gépházi szivattyúértékek külön részleges kijelzőablakban frissülnek, így nem törlik a statisztikai diagramot.
+
 A kezdőlap bal oldali hibamezője az összes aktív perifériahibát egymás alatt, hiba nélkül a `NINCS HIBA` feliratot mutatja. A többi lapon a hibamező nem látható; az állapotváltozások a kezdőlapra visszatérve jelennek meg. Ötnél több hibánál kisebb betűméretet használ. Az nRF és a GT911 hibája nem állítja le a főprogramot: az inicializálásuk 5 másodpercenként ismétlődik. Az adás-, vétel- és érintésolvasási hibák a következő sikeres megfelelő műveletkor törlődnek. Az AM2320 és az engedélyezett DS18B20 érzékelők állapota a következő méréskor frissül. Az RTC, a kijelző vagy a vezérlő alapvető perifériáinak hibájánál továbbra is a LED-es hibajelzés lép működésbe.
 
 A beállítóoldalon a `DS18B20` sor érintése a szenzorok számát 0 és 8 között lépteti; 8 után 0 következik. Az alapérték 8, és a többi beállításhoz hasonlóan újraindításkor visszaáll. A bekötés sorrendje kötött: a program mindig az 1. bemenettől kezdi és a beállított számú, egymást követő szenzort olvassa. Nullánál nincs lekérdezés és DS18B20-hiba; a kihagyott szenzorok helyén `--` látható.

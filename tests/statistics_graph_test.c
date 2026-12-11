@@ -14,6 +14,9 @@ static unsigned all_refreshes;
 static bool first_data_row;
 static uint8_t first_row_byte;
 static uint8_t last_window[9];
+static bool check_home_windows;
+static bool chart_touched;
+static unsigned home_windows, pump_windows;
 static bool capture_screen;
 static unsigned screen_row;
 static unsigned inversion_phase;
@@ -87,6 +90,19 @@ static bool write_port(void *context, bool data, const uint8_t *bytes, uint16_t 
   else if (command == 0x90U && length == 9U)
   {
     memcpy(last_window, bytes, sizeof(last_window));
+    if (check_home_windows)
+    {
+      uint16_t x0 = (uint16_t)(((uint16_t)bytes[0] << 8U) | bytes[1]);
+      uint16_t x1 = (uint16_t)(((uint16_t)bytes[2] << 8U) | bytes[3]);
+      uint16_t y0 = (uint16_t)(((uint16_t)bytes[4] << 8U) | bytes[5]);
+      uint16_t y1 = (uint16_t)(((uint16_t)bytes[6] << 8U) | bytes[7]);
+      home_windows++;
+      if (x0 < STAT_GRAPH_X + STAT_GRAPH_WIDTH && x1 >= STAT_GRAPH_X &&
+          y0 < STAT_GRAPH_Y + STAT_GRAPH_HEIGHT && y1 >= STAT_GRAPH_Y)
+        chart_touched = true;
+      if (x0 <= 600U && x1 >= 729U && y0 <= 250U && y1 >= 383U)
+        pump_windows++;
+    }
     if (bytes[0] == 1U && bytes[1] == 144U && bytes[2] == 3U && bytes[3] == 23U &&
         bytes[4] == 0U && bytes[5] == 11U && bytes[6] == 0U && bytes[7] == 228U)
       windows++;
@@ -148,6 +164,19 @@ static void run_ui_tests(void)
   graph_refreshes = 0U;
   CHECK(AppUI_Init(&display, &rtc) == EPD_UC8179_OK);
   home_background = display.page_background;
+  check_home_windows = true;
+  now_time.Minutes++;
+  CHECK(AppUI_Update() == EPD_UC8179_OK);
+  CHECK(!chart_touched && home_windows == 2U && pump_windows == 0U);
+  {
+    const bool valid[4] = {true, true, true, true};
+    const float temperatures[4] = {21.0f, 20.0f, 19.0f, 18.0f};
+    home_windows = pump_windows = 0U;
+    AppUI_SetMachine(true, 23.0f, 40.0f, 3.6f, valid, temperatures);
+    CHECK(AppUI_Update() == EPD_UC8179_OK);
+    CHECK(!chart_touched && home_windows == 4U && pump_windows == 2U);
+  }
+  check_home_windows = false;
 #if STATISTICS_MODE == STATISTICS_LIVE
   CHECK(graph_refreshes == 1U);
   CHECK(AppUI_Update() == EPD_UC8179_OK && graph_refreshes == 1U);
