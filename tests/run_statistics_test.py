@@ -44,6 +44,10 @@ def main():
             outdoor_radio = outdoor.with_name("nRF24L01.h")
             if indoor_radio.read_bytes() != outdoor_radio.read_bytes():
                 raise SystemExit("Indoor and outdoor radio headers differ")
+            if indoor.with_name("machine_control.h").read_bytes() != outdoor.with_name("machine_control.h").read_bytes():
+                raise SystemExit("Indoor and outdoor control headers differ")
+            if indoor.with_name("machine_history.h").read_bytes() != outdoor.with_name("machine_history.h").read_bytes():
+                raise SystemExit("Indoor and outdoor history headers differ")
         sources = ([root / "tests" / "machine_display_test.c"] if args.machine_display else
                    [root / "tests" / "outdoor_runtime_test.c"] if args.outdoor_runtime else
                    [root / "tests" / "machine_packet_test.c"] if args.machine_packet else

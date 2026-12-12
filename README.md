@@ -71,7 +71,9 @@ A kezdőlap jobb alsó sarkában az első érintőgomb az óra/dátum beállít�
 
 ### Géphelyiségi egység
 
-A `SmartHome_Outdoor_2026` külön firmware az AM2320 hőmérsékletét és páratartalmát, legfeljebb hat DS18B20 mérését és egyelőre rögzített 3,6 V tápfeszültséget küld. A kültéri projekt `Core\Src\main.c` fájljában az `OUTDOOR_SENSOR_COUNT` az 1-től folyamatosan bekötött érzékelők száma (1–6, alapérték 4), a `MEASUREMENT_INTERVAL_MINUTES` a mérési periódus percekben (alapérték 1; később például 15). Módosítás után újra kell fordítani és feltölteni a kültéri firmware-t.
+A `SmartHome_Outdoor_2026` külön firmware az AM2320 hőmérsékletét és páratartalmát, legfeljebb hat DS18B20 mérését és egyelőre rögzített 3,6 V tápfeszültséget küld. A készülő beállítási funkció csak mindkét egység **Release** firmware-ével érhető el: a beltéri beállítások `KULTERI` lapján a periódus 1–60 percre, a folyamatosan az 1. bemenettől számolt szenzorok száma 0–6-ra állítható. Újraindításkor a kültéri alapértéke 15 perc és 4 szenzor. A lap lekérdezést, visszaigazolást és válaszhiányt jelez; az új beállítások kétpaneles rádiós próbája még hátravan. Debug buildben a korábbi 1 perc/4 szenzor működés marad és a beállítóoldal nem érhető el.
+
+A kültéri havi hőcserélő-statisztika, az előzmények rádiós átvitele és az új választható diagramok még nem készültek el. A fűtési javaslat külön későbbi tervezés tárgya.
 
 Az AM2320 I2C1-en (PB6/PB7), a DS18B20-1–6 külön bemeneteken (PB12, PB13, PB3, PB4, PB5, PB8) csatlakozik. A konverzió párhuzamos, az eredmények CRC-ellenőrzöttek; hiányzó vagy hibás szenzor értéke érvénytelenként kerül a csomagba. Parazita tápellátás nem támogatott. A kültéri LED kimenete magas szintű, ha rádióhiba, nyugtára váró csomag vagy sikertelen érzékelőolvasás van.
 
@@ -126,11 +128,11 @@ A Debug build mérete 119 032 B text, 36 B data és 6 960 B BSS. A módváltás,
 
 ## Fordítás és hibakeresés VS Code-ban
 
-A projekt gyökérmappáját nyisd meg a VS Code-ban. A **Run and Debug** panelen választható a `Beltéri: Build + Debug (ST-LINK)` vagy a `Kültéri: Build + Debug (ST-LINK)`; az `F5` a választott projektet fordítja és tölti fel. A debugger a `main` függvénynél megáll; újabb `F5`-tel folytatható a futás. A `Ctrl+Shift+B` alapértelmezésben a beltéri projektet fordítja; a másik buildfeladat a **Tasks: Run Build Task** menüből választható.
+A projekt gyökérmappáját nyisd meg a VS Code-ban. A **Run and Debug** panelen választható a `Beltéri: Build + Debug (ST-LINK)` vagy a `Kültéri: Build + Debug (ST-LINK)`, illetve a megfelelő `Release feltöltés (ST-LINK)`; az `F5` a választott projektet fordítja és tölti fel. A debugger a `main` függvénynél megáll; újabb `F5`-tel folytatható a futás. A Release optimalizálás miatt a léptetés és változók megjelenítése korlátozott lehet. A `Ctrl+Shift+B` alapértelmezésben a beltéri Debug projektet fordítja; a többi buildfeladat a **Tasks: Run Build Task** menüből választható.
 
 A két konfiguráció a megfelelő firmware-t választja ki, de jelenleg nem köti külön ST-LINK sorozatszámhoz a célt. Egyszerre csak a programozni kívánt egység ST-LINK-je legyen csatlakoztatva, és feltöltés előtt ellenőrizd a fizikai összeköttetést. Két egyidejűleg csatlakoztatott ST-LINK-hez külön sorozatszám-hozzárendelés szükséges. A konfigurációk a CubeIDE Makefile-jait használják; más CubeIDE-telepítési útvonal esetén a `.vscode/tasks.json` eszközútvonalait módosítani kell.
 
-Új forrásfájl hozzáadása után előbb a CubeIDE-ben is fordítsd le a projektet, hogy az újragenerálja a VS Code által használt `Debug` buildfájlokat.
+Új forrásfájl hozzáadása után előbb a CubeIDE-ben is fordítsd le a projektet a szükséges Debug, illetve Release konfigurációban, hogy újragenerálódjanak a VS Code által használt buildfájlok.
 
 ## Háttérkép konvertálása
 

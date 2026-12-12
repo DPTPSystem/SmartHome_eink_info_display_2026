@@ -4,6 +4,7 @@
 #include "statistics_config.h"
 #include "statistics_graph.h"
 #include "statistics_demo.h"
+#include "machine_control.h"
 
 /* Kezdolap: ora es datum */
 #define HOME_TIME_X             40U
@@ -227,7 +228,10 @@ typedef enum
   APP_PAGE_HOME = 0,
   APP_PAGE_CLOCK_SETTINGS,
   APP_PAGE_STATISTICS,
-  APP_PAGE_CONFIG
+  APP_PAGE_CONFIG,
+#ifndef DEBUG
+  APP_PAGE_MACHINE_CONFIG,
+#endif
 } AppPage;
 
 typedef enum
@@ -254,6 +258,18 @@ static bool touch_contact_active;
 static RTC_TimeTypeDef settings_time;
 static RTC_DateTypeDef settings_date;
 static uint8_t settings_dirty_fields;
+#ifndef DEBUG
+static uint8_t machine_interval = MACHINE_DEFAULT_INTERVAL;
+static uint8_t machine_sensors = MACHINE_DEFAULT_SENSORS;
+static uint8_t machine_control_operation;
+static bool machine_control_request;
+static bool machine_control_pending;
+static bool machine_control_valid;
+static bool machine_config_dirty;
+#endif
+static StatisticsView statistics_view = STAT_VIEW_OUTDOOR;
+static const StatisticsHxDay *statistics_hx;
+static const Statistics_Day *statistics_machine;
 
 static void remember_displayed_rtc(const RTC_TimeTypeDef *time,
                                    const RTC_DateTypeDef *date)
@@ -517,11 +533,11 @@ static EPD_UC8179_Status draw_statistics(const RTC_DateTypeDef *date, bool detai
     demo_date.Year = statistics_demo[STATISTICS_DAYS - 1U].year;
     demo_date.Month = statistics_demo[STATISTICS_DAYS - 1U].month;
     demo_date.Date = statistics_demo[STATISTICS_DAYS - 1U].day;
-    return detail ? StatisticsGraph_QueueDetail(epd_display, statistics_demo, &demo_date, true) :
-                    StatisticsGraph_Queue(epd_display, statistics_demo, &demo_date, true);
+    return StatisticsGraph_QueueView(epd_display, statistics_view, statistics_demo, NULL, NULL,
+                                     &demo_date, true, detail);
   }
-  return detail ? StatisticsGraph_QueueDetail(epd_display, Statistics_GetDays(), date, false) :
-                  StatisticsGraph_Queue(epd_display, Statistics_GetDays(), date, false);
+  return StatisticsGraph_QueueView(epd_display, statistics_view, Statistics_GetDays(),
+                                   statistics_machine, statistics_hx, date, false, detail);
 }
 
 static EPD_UC8179_Status refresh_error_status(void)
@@ -1056,6 +1072,9 @@ static EPD_UC8179_Status draw_config_page(void)
     {count_text, 400U, 342U, EPD_UC8179_TEXT_SIZE_24},
     {"ERINTES: VALTAS", 70U, 398U, EPD_UC8179_TEXT_SIZE_16},
     {"UJRAINDITASKOR ALAPERTEK", 70U, 420U, EPD_UC8179_TEXT_SIZE_16},
+#ifndef DEBUG
+    {"KULTERI >", 460U, 400U, EPD_UC8179_TEXT_SIZE_16},
+#endif
     {"<", DETAIL_BACK_X, DETAIL_BACK_Y, EPD_UC8179_TEXT_SIZE_32}
   };
   EPD_UC8179_Status status;
@@ -1076,6 +1095,104 @@ static EPD_UC8179_Status draw_config_page(void)
   if (status == EPD_UC8179_OK) remember_displayed_rtc(&time, &date);
   return status;
 }
+
+#ifndef DEBUG
+static EPD_UC8179_Status draw_machine_config_page(void)
+{
+  RTC_TimeTypeDef time = {0};
+  RTC_DateTypeDef date = {0};
+  char interval[] = {(char)('0' + machine_interval / 10U),
+                     (char)('0' + machine_interval % 10U), '\0'};
+  char sensors[] = {(char)('0' + machine_sensors), '\0'};
+  const char *state = machine_control_pending ? "VARAKOZAS..." :
+                      machine_control_valid ? "BEALLITVA" : "NINCS VALASZ";
+  static const char *const view_names[STAT_VIEW_COUNT] =
+      {"KULSO+BELSO", "GEPHAZ+BELSO", "HOCSERELO", "KOMBINALT"};
+  const struct { const char *text; uint16_t x, y; EPD_UC8179_TextSize size; } labels[] =
+  {
+    {"KULTERI BEALLITAS", 230U, 12U, EPD_UC8179_TEXT_SIZE_16},
+    {"PERIODUS", 70U, 120U, EPD_UC8179_TEXT_SIZE_24},
+    {"-", 360U, 120U, EPD_UC8179_TEXT_SIZE_24},
+    {interval, 420U, 120U, EPD_UC8179_TEXT_SIZE_24},
+    {"+", 500U, 120U, EPD_UC8179_TEXT_SIZE_24},
+    {"PERC", 560U, 120U, EPD_UC8179_TEXT_SIZE_24},
+    {"SZENZOROK", 70U, 220U, EPD_UC8179_TEXT_SIZE_24},
+    {"-", 360U, 220U, EPD_UC8179_TEXT_SIZE_24},
+    {sensors, 430U, 220U, EPD_UC8179_TEXT_SIZE_24},
+    {"+", 500U, 220U, EPD_UC8179_TEXT_SIZE_24},
+    {"STAT NEZET", 70U, 300U, EPD_UC8179_TEXT_SIZE_24},
+    {view_names[statistics_view], 360U, 300U, EPD_UC8179_TEXT_SIZE_24},
+    {state, 70U, 365U, EPD_UC8179_TEXT_SIZE_16},
+    {"UJRA", 70U, 410U, EPD_UC8179_TEXT_SIZE_16},
+    {"<", DETAIL_BACK_X, DETAIL_BACK_Y, EPD_UC8179_TEXT_SIZE_32}
+  };
+  EPD_UC8179_Status status;
+  read_current_rtc(&time, &date);
+  status = EPD_UC8179_SetSolidPageBackground(epd_display, EPD_UC8179_COLOR_WHITE);
+  if (status != EPD_UC8179_OK) return status;
+  status = EPD_UC8179_BeginFrame(epd_display, EPD_UC8179_COLOR_WHITE);
+  if (status != EPD_UC8179_OK) return status;
+  status = draw_detail_clock(&time);
+  if (status != EPD_UC8179_OK) return status;
+  for (uint8_t i = 0U; i < (uint8_t)(sizeof(labels) / sizeof(labels[0])); ++i)
+  {
+    status = EPD_UC8179_DrawText(epd_display, labels[i].text, labels[i].x,
+                                 labels[i].y, labels[i].size, EPD_UC8179_COLOR_BLACK);
+    if (status != EPD_UC8179_OK) return status;
+  }
+  status = EPD_UC8179_Refresh(epd_display);
+  if (status == EPD_UC8179_OK)
+  {
+    remember_displayed_rtc(&time, &date);
+    machine_config_dirty = false;
+  }
+  return status;
+}
+
+static void request_machine_control(uint8_t operation)
+{
+  machine_control_operation = operation;
+  machine_control_request = true;
+  machine_control_pending = true;
+  machine_control_valid = false;
+}
+
+static EPD_UC8179_Status adjust_machine_config(const GT911_TouchPoint *point)
+{
+  if (point->x >= 50U && point->x <= 200U &&
+      point->y >= 395U && point->y <= 445U)
+  {
+    request_machine_control(MACHINE_CONTROL_READ);
+    return draw_machine_config_page();
+  }
+  if (point->x >= 50U && point->x <= 700U &&
+      point->y >= 285U && point->y <= 345U)
+  {
+    statistics_view = (StatisticsView)((statistics_view + 1) % STAT_VIEW_COUNT);
+    statistics_dirty = true;
+    return draw_machine_config_page();
+  }
+  if (machine_control_pending || !machine_control_valid) return EPD_UC8179_OK;
+  bool decrease = point->x >= 335U && point->x <= 400U;
+  bool increase = point->x >= 480U && point->x <= 550U;
+  if (!decrease && !increase) return EPD_UC8179_OK;
+  if (point->y >= 100U && point->y <= 165U)
+  {
+    if (decrease && machine_interval > 1U) --machine_interval;
+    else if (increase && machine_interval < MACHINE_MAX_INTERVAL) ++machine_interval;
+    else return EPD_UC8179_OK;
+  }
+  else if (point->y >= 200U && point->y <= 265U)
+  {
+    if (decrease && machine_sensors > 0U) --machine_sensors;
+    else if (increase && machine_sensors < MACHINE_MAX_SENSORS) ++machine_sensors;
+    else return EPD_UC8179_OK;
+  }
+  else return EPD_UC8179_OK;
+  request_machine_control(MACHINE_CONTROL_WRITE);
+  return draw_machine_config_page();
+}
+#endif
 
 static EPD_UC8179_Status update_config_page(void)
 {
@@ -1491,8 +1608,29 @@ static EPD_UC8179_Status process_touch_frame(
       current_page = APP_PAGE_HOME;
       return draw_first_page();
     }
+#ifndef DEBUG
+    if (current_page == APP_PAGE_MACHINE_CONFIG)
+    {
+      if (point->x >= DETAIL_BACK_X_MIN && point->x <= DETAIL_BACK_X_MAX &&
+          point->y >= DETAIL_BACK_Y_MIN && point->y <= DETAIL_BACK_Y_MAX)
+      {
+        current_page = APP_PAGE_CONFIG;
+        return draw_config_page();
+      }
+      return adjust_machine_config(point);
+    }
+#endif
     if (current_page == APP_PAGE_CONFIG)
     {
+#ifndef DEBUG
+      if (point->x >= 440U && point->x <= 740U &&
+          point->y >= 390U && point->y <= 435U)
+      {
+        current_page = APP_PAGE_MACHINE_CONFIG;
+        request_machine_control(MACHINE_CONTROL_READ);
+        return draw_machine_config_page();
+      }
+#endif
       return adjust_config(point);
     }
     if ((current_page == APP_PAGE_CLOCK_SETTINGS) &&
@@ -1552,9 +1690,39 @@ void AppUI_StatisticsChanged(void)
   statistics_dirty = true;
 }
 
+void AppUI_SetStatisticsSources(const StatisticsHxDay *hx, const Statistics_Day *machine)
+{
+  statistics_hx = hx;
+  statistics_machine = machine;
+}
+
 AppUI_StatisticsMode AppUI_GetStatisticsMode(void) { return statistics_mode; }
 bool AppUI_IsLedEnabled(void) { return led_enabled; }
 uint8_t AppUI_GetFloorSensorCount(void) { return floor_sensor_count; }
+
+#ifndef DEBUG
+bool AppUI_TakeMachineControl(uint8_t *operation, uint8_t *interval, uint8_t *sensors)
+{
+  if (!machine_control_request) return false;
+  *operation = machine_control_operation;
+  *interval = machine_interval;
+  *sensors = machine_sensors;
+  machine_control_request = false;
+  return true;
+}
+
+void AppUI_SetMachineControlResult(bool valid, uint8_t interval, uint8_t sensors)
+{
+  machine_control_pending = false;
+  machine_control_valid = valid;
+  if (valid)
+  {
+    machine_interval = interval;
+    machine_sensors = sensors;
+  }
+  machine_config_dirty = true;
+}
+#endif
 
 void AppUI_SetIndoor(bool valid, float temperature, float humidity)
 {
@@ -1624,6 +1792,12 @@ EPD_UC8179_Status AppUI_Update(void)
   {
     status = update_statistics_page();
   }
+#ifndef DEBUG
+  else if (current_page == APP_PAGE_MACHINE_CONFIG)
+  {
+    status = machine_config_dirty ? draw_machine_config_page() : update_config_page();
+  }
+#endif
   else
   {
     status = update_config_page();

@@ -44,6 +44,11 @@
 #include "ds18b20.h"
 #include "nRF24L01.h"
 #include "machine_packet.h"
+#include "machine_control.h"
+#ifndef DEBUG
+#include "history_client.h"
+#include "machine_stats.h"
+#endif
 #include <string.h>
 #include "app_ui.h"
 #include "flash.h"
@@ -63,6 +68,8 @@
 #define NRF_ACK_INTERVAL_MS 100U
 #define NRF_ACK_WINDOW_MS 1800U
 #define PERIPHERAL_RETRY_MS 5000U
+#define MACHINE_COMMAND_INTERVAL_MS 500U
+#define MACHINE_COMMAND_TIMEOUT_MS 10000U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -85,6 +92,10 @@ static GT911_Device touch_panel;
 static bool statistics_ready;
 static bool statistics_retry_pending;
 static uint32_t statistics_last_retry;
+#ifndef DEBUG
+static HistoryClient history_client;
+static MachineStats machine_stats;
+#endif
 
 /* nRF24L01 kulso allomas */
 uint8_t RxData[RF_PAYLOAD];
@@ -345,6 +356,13 @@ int main(void)
   uint32_t last_nrf_retry;
   bool nrf_ack_pending = false;
   bool nrf_ready;
+#ifndef DEBUG
+  MachineControl machine_command = {0};
+  uint16_t machine_command_id = 0U;
+  uint32_t machine_command_started = 0U;
+  uint32_t machine_command_sent = 0U;
+  bool machine_command_pending = false;
+#endif
 
   /* GT911 erintopanel */
   GT911_TouchPoint touch_points[GT911_MAX_TOUCHES];
@@ -492,6 +510,11 @@ int main(void)
   last_rtc_poll = HAL_GetTick();
   last_touch_poll = last_rtc_poll;
   last_led_toggle = last_rtc_poll;
+#ifndef DEBUG
+  hc_init(&history_client);
+  machine_stats_init(&machine_stats);
+  AppUI_SetStatisticsSources(history_client.days, machine_stats.days);
+#endif
 
   /* USER CODE END 2 */
 
@@ -529,6 +552,34 @@ int main(void)
         nrf_ack_pending = false;
         last_nrf_retry = HAL_GetTick();
       }
+#ifndef DEBUG
+      else if (RxData[0] == MACHINE_CONTROL_RESPONSE)
+      {
+        MachineControl response;
+        bool valid = machine_control_decode(RxData, MACHINE_CONTROL_RESPONSE, &response);
+        AppUI_SetPeripheralError(APP_UI_ERROR_NRF_RX, !valid);
+        if (valid && machine_command_pending && response.id == machine_command.id &&
+            response.operation == machine_command.operation)
+        {
+          bool accepted = machine_command.operation == MACHINE_CONTROL_READ ||
+                          (response.interval == machine_command.interval &&
+                           response.sensors == machine_command.sensors);
+          machine_command_pending = false;
+          AppUI_SetMachineControlResult(accepted, response.interval, response.sensors);
+        }
+      }
+      else if (RxData[0] == MACHINE_HISTORY_RESPONSE)
+      {
+        RTC_TimeTypeDef history_time = {0};
+        RTC_DateTypeDef history_date = {0};
+        if ((HAL_RTC_GetTime(&hrtc, &history_time, RTC_FORMAT_BIN) == HAL_OK) &&
+            (HAL_RTC_GetDate(&hrtc, &history_date, RTC_FORMAT_BIN) == HAL_OK) &&
+            hc_handle_response(&history_client, HAL_GetTick(), history_date.Year,
+                               history_date.Month, history_date.Date, RxData) &&
+            hc_take_changed(&history_client))
+          AppUI_StatisticsChanged();
+      }
+#endif
       else
       {
         MachinePacket machine;
@@ -542,6 +593,18 @@ int main(void)
           {
             AppUI_SetMachine(machine.am_valid, machine.temperature, machine.humidity,
                              machine.voltage, machine.sensor_valid, machine.sensor_temperature);
+#ifndef DEBUG
+            if (machine.am_valid && (AppUI_GetStatisticsMode() == APP_UI_STATISTICS_LIVE))
+            {
+              RTC_TimeTypeDef machine_time = {0};
+              RTC_DateTypeDef machine_date = {0};
+              if ((HAL_RTC_GetTime(&hrtc, &machine_time, RTC_FORMAT_BIN) == HAL_OK) &&
+                  (HAL_RTC_GetDate(&hrtc, &machine_date, RTC_FORMAT_BIN) == HAL_OK) &&
+                  machine_stats_record(&machine_stats, machine_date.Year, machine_date.Month,
+                                       machine_date.Date, machine.temperature, machine.humidity))
+                AppUI_StatisticsChanged();
+            }
+#endif
             machine_packet_ack(TxData, machine.sequence);
           }
           else
@@ -640,6 +703,78 @@ int main(void)
         }
       }
     }
+#ifndef DEBUG
+    {
+      uint8_t operation, interval, sensors;
+      if (AppUI_TakeMachineControl(&operation, &interval, &sensors))
+      {
+        machine_command.id = ++machine_command_id;
+        machine_command.operation = operation;
+        machine_command.interval = interval;
+        machine_command.sensors = sensors;
+        machine_command_started = HAL_GetTick();
+        machine_command_sent = machine_command_started - MACHINE_COMMAND_INTERVAL_MS;
+        machine_command_pending = true;
+      }
+      now = HAL_GetTick();
+      if (machine_command_pending &&
+          (now - machine_command_started) >= MACHINE_COMMAND_TIMEOUT_MS)
+      {
+        machine_command_pending = false;
+        AppUI_SetMachineControlResult(false, 0U, 0U);
+      }
+      if (nrf_ready && machine_command_pending && !nrf_ack_pending &&
+          (now - machine_command_sent) >= MACHINE_COMMAND_INTERVAL_MS)
+      {
+        uint8_t command[RF_PAYLOAD];
+        machine_control_encode(command, MACHINE_CONTROL_REQUEST, &machine_command);
+        if (!NRF24_Transmit(command))
+        {
+          AppUI_SetPeripheralError(APP_UI_ERROR_NRF_TX, true);
+          nrf_ready = false;
+        }
+        else
+        {
+          AppUI_SetPeripheralError(APP_UI_ERROR_NRF_TX, false);
+          nrf_ready = NRF24_Listen();
+          AppUI_SetPeripheralError(APP_UI_ERROR_NRF_LISTEN, !nrf_ready);
+        }
+        if (!nrf_ready) last_nrf_retry = HAL_GetTick();
+        machine_command_sent = HAL_GetTick();
+      }
+      {
+        static uint32_t history_poll = 0U;
+        now = HAL_GetTick();
+        if (nrf_ready && !machine_command_pending && !nrf_ack_pending &&
+            (now - history_poll) >= 100U)
+        {
+          RTC_TimeTypeDef history_time = {0};
+          RTC_DateTypeDef history_date = {0};
+          uint8_t request[RF_PAYLOAD];
+          history_poll = now;
+          if ((HAL_RTC_GetTime(&hrtc, &history_time, RTC_FORMAT_BIN) == HAL_OK) &&
+              (HAL_RTC_GetDate(&hrtc, &history_date, RTC_FORMAT_BIN) == HAL_OK) &&
+              hc_next_request(&history_client, now, history_date.Year, history_date.Month,
+                              history_date.Date, history_time.Hours, history_time.Minutes,
+                              history_time.Seconds, request))
+          {
+            if (!NRF24_Transmit(request))
+            {
+              AppUI_SetPeripheralError(APP_UI_ERROR_NRF_TX, true);
+              nrf_ready = false;
+            }
+            else
+            {
+              AppUI_SetPeripheralError(APP_UI_ERROR_NRF_TX, false);
+              nrf_ready = NRF24_Listen();
+              AppUI_SetPeripheralError(APP_UI_ERROR_NRF_LISTEN, !nrf_ready);
+            }
+            if (!nrf_ready) last_nrf_retry = HAL_GetTick();
+          }
+        }
+      }
+    }
+#endif
     poll_floor_sensors();
     /* RTC, szenzorok es kijelzo frissitese */
     if ((now - last_rtc_poll) >= 1000U)
