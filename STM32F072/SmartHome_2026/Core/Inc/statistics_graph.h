@@ -16,6 +16,26 @@
 #define STAT_GRAPH_DETAIL_WIDTH  790U
 #define STAT_GRAPH_DETAIL_HEIGHT 372U
 
+typedef enum
+{
+  STAT_VIEW_OUTDOOR = 0,
+  STAT_VIEW_MACHINE,
+  STAT_VIEW_EXCHANGER,
+  STAT_VIEW_COMBINED,
+  STAT_VIEW_COUNT
+} StatisticsView;
+
+/* A days tomb a beltéri/kulso, a machine a gephaz napi adatai (outdoor_*
+ * mezok), a hx a kulteri hocserelo atlagai. Demo modban a hx es a machine
+ * adatot a modul maga allitja elo. */
+EPD_UC8179_Status StatisticsGraph_QueueView(EPD_UC8179 *display,
+                                            StatisticsView view,
+                                            const Statistics_Day *days,
+                                            const Statistics_Day *machine,
+                                            const StatisticsHxDay *hx,
+                                            const RTC_DateTypeDef *last_date,
+                                            bool demo, bool detail);
+
 EPD_UC8179_Status StatisticsGraph_Queue(EPD_UC8179 *display,
                                         const Statistics_Day *days,
                                         const RTC_DateTypeDef *last_date,

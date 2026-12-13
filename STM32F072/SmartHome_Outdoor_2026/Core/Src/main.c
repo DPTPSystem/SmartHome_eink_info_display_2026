@@ -24,7 +24,15 @@
 #include "am2320.h"
 #include "ds18b20.h"
 #include "machine_packet.h"
+#include "machine_control.h"
 #include "nRF24L01.h"
+#ifndef DEBUG
+#include "machine_history.h"
+#include "outdoor_history.h"
+#ifndef OUTDOOR_TEST_PLATFORM
+#include "outdoor_platform.h"
+#endif
+#endif
 
 /* USER CODE END Includes */
 
@@ -35,19 +43,13 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define OUTDOOR_SENSOR_COUNT 4U
-#define MEASUREMENT_INTERVAL_MINUTES 1U
-#define MEASUREMENT_INTERVAL_MS (MEASUREMENT_INTERVAL_MINUTES * 60000UL)
 #define RADIO_RETRY_MS 600U
 #define RADIO_INIT_RETRY_MS 5000U
+#define RADIO_CONTROL_REPLY_DELAY_MS 25U
 #define SENSOR_CONVERSION_MS 800U
 
-_Static_assert(OUTDOOR_SENSOR_COUNT >= 1U && OUTDOOR_SENSOR_COUNT <= 6U,
-               "OUTDOOR_SENSOR_COUNT must be between 1 and 6");
-_Static_assert(MEASUREMENT_INTERVAL_MINUTES >= 1U &&
-               MEASUREMENT_INTERVAL_MINUTES <= 71582U,
-               "Invalid measurement interval");
 _Static_assert(MACHINE_PACKET_SIZE == RF_PAYLOAD, "Radio payload size mismatch");
+_Static_assert(MACHINE_CONTROL_SIZE == RF_PAYLOAD, "Radio control size mismatch");
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -65,9 +67,22 @@ SPI_HandleTypeDef hspi2;
 static Am2320_HandleTypeDef am2320;
 static MachinePacket measurement;
 static uint8_t radio_packet[MACHINE_PACKET_SIZE];
+#ifndef DEBUG
+static uint8_t control_reply[MACHINE_CONTROL_SIZE];
+static bool control_reply_pending;
+static uint32_t control_reply_received;
+#endif
 static bool radio_ready;
 static bool awaiting_ack;
 static bool conversion_pending;
+static bool measurement_requested;
+#ifndef DEBUG
+static uint8_t sensor_count = MACHINE_DEFAULT_SENSORS;
+static uint8_t interval_minutes = MACHINE_DEFAULT_INTERVAL;
+#else
+static uint8_t sensor_count = 4U;
+static uint8_t interval_minutes = 1U;
+#endif
 static uint32_t last_measurement;
 static uint32_t conversion_started;
 static uint32_t last_radio_retry;
@@ -105,7 +120,7 @@ static void start_measurement(void)
                                        &measurement.humidity) == 0U;
   for (uint8_t i = 0U; i < MACHINE_SENSOR_COUNT; ++i)
   {
-    measurement.sensor_valid[i] = i < OUTDOOR_SENSOR_COUNT &&
+    measurement.sensor_valid[i] = i < sensor_count &&
         DS18B20_StartConversion(sensor_ports[i], sensor_pins[i]);
   }
   conversion_started = HAL_GetTick();
@@ -114,7 +129,7 @@ static void start_measurement(void)
 
 static void finish_measurement(void)
 {
-  for (uint8_t i = 0U; i < OUTDOOR_SENSOR_COUNT; ++i)
+  for (uint8_t i = 0U; i < sensor_count; ++i)
   {
     if (measurement.sensor_valid[i])
       measurement.sensor_valid[i] = DS18B20_ReadTemperature(
@@ -122,6 +137,9 @@ static void finish_measurement(void)
   }
   measurement.voltage = 3.6f;
   measurement.sequence ^= MACHINE_SEQUENCE;
+#ifndef DEBUG
+  hist_add_sample(&measurement, sensor_count);
+#endif
   machine_packet_encode(radio_packet, &measurement);
   awaiting_ack = true;
   last_transmit = HAL_GetTick() - RADIO_RETRY_MS;
@@ -131,7 +149,7 @@ static void finish_measurement(void)
 static bool sensors_ok(void)
 {
   if (!measurement.am_valid) return false;
-  for (uint8_t i = 0U; i < OUTDOOR_SENSOR_COUNT; ++i)
+  for (uint8_t i = 0U; i < sensor_count; ++i)
     if (!measurement.sensor_valid[i]) return false;
   return true;
 }
@@ -139,6 +157,9 @@ static bool sensors_ok(void)
 static void poll_radio(void)
 {
   uint32_t now = HAL_GetTick();
+#ifndef DEBUG
+  bool sent_response = false;
+#endif
   if (!radio_ready && (now - last_radio_retry) >= RADIO_INIT_RETRY_MS)
   {
     radio_ready = NRF24_Init();
@@ -154,9 +175,57 @@ static void poll_radio(void)
     }
     else if (awaiting_ack && machine_packet_ack_matches(ack, measurement.sequence))
       awaiting_ack = false;
+#ifndef DEBUG
+    else
+    {
+      MachineControl control;
+      MachineHistory history_request;
+      if (machine_control_decode(ack, MACHINE_CONTROL_REQUEST, &control))
+      {
+        if (control.operation == MACHINE_CONTROL_WRITE &&
+            (sensor_count != control.sensors || interval_minutes != control.interval))
+        {
+          sensor_count = control.sensors;
+          interval_minutes = control.interval;
+          conversion_pending = false;
+          measurement_requested = true;
+        }
+        control.sensors = sensor_count;
+        control.interval = interval_minutes;
+        machine_control_encode(control_reply, MACHINE_CONTROL_RESPONSE, &control);
+        control_reply_received = HAL_GetTick();
+        control_reply_pending = true;
+      }
+      else if (machine_history_decode_request(ack, &history_request))
+      {
+        MachineHistory history_response;
+        hist_handle_request(&history_request, &history_response);
+        machine_history_encode_response(control_reply, &history_response);
+        control_reply_received = HAL_GetTick();
+        control_reply_pending = true;
+      }
+    }
+#endif
   }
   now = HAL_GetTick();
+#ifndef DEBUG
+  if (radio_ready && control_reply_pending &&
+      (now - control_reply_received) >= RADIO_CONTROL_REPLY_DELAY_MS)
+  {
+    if (!NRF24_Transmit(control_reply) || !NRF24_Listen())
+    {
+      radio_ready = false;
+      last_radio_retry = HAL_GetTick();
+    }
+    control_reply_pending = false;
+    sent_response = true;
+  }
+  if (radio_ready && awaiting_ack && !sent_response &&
+      !control_reply_pending &&
+      (now - last_transmit) >= RADIO_RETRY_MS)
+#else
   if (radio_ready && awaiting_ack && (now - last_transmit) >= RADIO_RETRY_MS)
+#endif
   {
     if (!NRF24_Transmit(radio_packet) || !NRF24_Listen())
     {
@@ -201,6 +270,10 @@ int main(void)
   MX_SPI2_Init();
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
+#ifndef DEBUG
+  outdoor_rtc_ready = outdoor_rtc_init();
+  hist_init();
+#endif
   for (uint8_t i = 0U; i < MACHINE_SENSOR_COUNT; ++i)
     Set_Pin_Input(sensor_ports[i], sensor_pins[i]);
   HAL_GPIO_WritePin(nRF_CSN_GPIO_Port, nRF_CSN_Pin, GPIO_PIN_SET);
@@ -217,17 +290,25 @@ int main(void)
   while (1)
   {
     uint32_t now = HAL_GetTick();
-    if (!conversion_pending && (now - last_measurement) >= MEASUREMENT_INTERVAL_MS)
+    if (!conversion_pending &&
+        (measurement_requested || (now - last_measurement) >= (uint32_t)interval_minutes * 60000UL))
     {
       start_measurement();
       last_measurement = HAL_GetTick();
+      measurement_requested = false;
     }
     if (conversion_pending && (HAL_GetTick() - conversion_started) >= SENSOR_CONVERSION_MS)
       finish_measurement();
 
+#ifndef DEBUG
+    hist_poll();
+#endif
     poll_radio();
     HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin,
                       (!radio_ready || awaiting_ack ||
+#ifndef DEBUG
+                       hist_storage_error ||
+#endif
                        (!conversion_pending && !sensors_ok())) ?
                       GPIO_PIN_SET : GPIO_PIN_RESET);
     HAL_Delay(10U);

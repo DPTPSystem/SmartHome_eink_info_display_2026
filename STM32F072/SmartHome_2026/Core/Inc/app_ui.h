@@ -5,6 +5,7 @@
 #include "gt911.h"
 #include "stm32f0xx_hal.h"
 #include "statistics_config.h"
+#include "statistics.h"
 
 #define APP_UI_FLOOR_SENSOR_MAX 8U
 
@@ -36,9 +37,14 @@ void AppUI_SetOutdoor(bool valid, float temperature, float humidity, float volta
 void AppUI_SetMachine(bool am_valid, float temperature, float humidity, float voltage,
                       const bool sensor_valid[4], const float sensor_temperature[4]);
 void AppUI_StatisticsChanged(void);
+void AppUI_SetStatisticsSources(const StatisticsHxDay *hx, const Statistics_Day *machine);
 AppUI_StatisticsMode AppUI_GetStatisticsMode(void);
 bool AppUI_IsLedEnabled(void);
 uint8_t AppUI_GetFloorSensorCount(void);
+#ifndef DEBUG
+bool AppUI_TakeMachineControl(uint8_t *operation, uint8_t *interval, uint8_t *sensors);
+void AppUI_SetMachineControlResult(bool valid, uint8_t interval, uint8_t sensors);
+#endif
 EPD_UC8179_Status AppUI_SetFloor(uint8_t index, bool valid, float temperature);
 EPD_UC8179_Status AppUI_ProcessTouchFrame(
     uint8_t point_count,

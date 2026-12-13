@@ -1,8 +1,45 @@
+#define OUTDOOR_TEST_PLATFORM 1
+#include <stdbool.h>
+static bool outdoor_rtc_ready;
+static bool outdoor_rtc_init(void) { return true; }
 #define main firmware_main
 #include "main.c"
 #undef main
 
 volatile int test_result;
+static uint8_t flash_pages[HIST_PAGE_COUNT][HIST_PAGE_SIZE];
+static bool rtc_set_once, rtc_enabled;
+static HistDateTime rtc_now;
+static int writes_until_failure = -1;
+static unsigned flash_erases;
+
+static bool hist_rtc_valid(void) { return rtc_set_once; }
+static bool hist_rtc_get(HistDateTime *now) { *now = rtc_now; return rtc_set_once; }
+static bool hist_rtc_set(const HistDateTime *now)
+{
+  if (!rtc_enabled) return false;
+  rtc_now = *now;
+  rtc_set_once = true;
+  return true;
+}
+static const uint8_t *hist_page(uint8_t page) { return flash_pages[page]; }
+static bool hist_erase(uint8_t page)
+{
+  memset(flash_pages[page], 0xFF, HIST_PAGE_SIZE);
+  flash_erases++;
+  return true;
+}
+static bool hist_write(uint8_t page, uint16_t offset, const uint8_t *data, uint16_t length)
+{
+  if (writes_until_failure == 0) return false;
+  if (writes_until_failure > 0) writes_until_failure--;
+  for (uint16_t i = 0U; i < length; ++i)
+  {
+    if (flash_pages[page][offset + i] != 0xFFU && flash_pages[page][offset + i] != data[i]) return false;
+    flash_pages[page][offset + i] &= data[i];
+  }
+  return true;
+}
 static uint32_t tick;
 static uint8_t started, read_sensors, available = 0x0FU;
 static bool am_ok = true, irq, receive_ok = true, transmit_ok = true, init_ok = true;
@@ -116,8 +153,198 @@ static void run_tests(void)
   irq = true;
   poll_radio();
   CHECK(!radio_ready && awaiting_ack);
+
+  MachineControl control = {42U, MACHINE_CONTROL_READ, 0U, 0U};
+  MachineControl response;
+  receive_ok = radio_ready = true;
+  awaiting_ack = false;
+  machine_control_encode(incoming, MACHINE_CONTROL_REQUEST, &control);
+  irq = true;
+  poll_radio();
+  CHECK(control_reply_pending && transmissions == 4U);
+  tick += RADIO_CONTROL_REPLY_DELAY_MS;
+  poll_radio();
+  CHECK(!control_reply_pending && transmissions == 5U);
+  CHECK(machine_control_decode(sent, MACHINE_CONTROL_RESPONSE, &response));
+  CHECK(response.id == 42U && response.interval == 15U && response.sensors == 4U);
+
+  control.id++;
+  control.operation = MACHINE_CONTROL_WRITE;
+  control.interval = 1U;
+  control.sensors = 0U;
+  machine_control_encode(incoming, MACHINE_CONTROL_REQUEST, &control);
+  irq = true;
+  poll_radio();
+  CHECK(sensor_count == 0U && interval_minutes == 1U && measurement_requested);
+  tick += RADIO_CONTROL_REPLY_DELAY_MS;
+  poll_radio();
+  CHECK(machine_control_decode(sent, MACHINE_CONTROL_RESPONSE, &response));
+  CHECK(response.id == 43U && response.interval == 1U && response.sensors == 0U);
+  measurement_requested = false;
+  irq = true;
+  poll_radio();
+  CHECK(!measurement_requested);
+  tick += RADIO_CONTROL_REPLY_DELAY_MS;
+  poll_radio();
+  control.interval = 61U;
+  machine_control_encode(incoming, MACHINE_CONTROL_REQUEST, &control);
+  irq = true;
+  poll_radio();
+  CHECK(!control_reply_pending && sensor_count == 0U && interval_minutes == 1U);
+  control.interval = 60U;
+  control.sensors = 6U;
+  control.id++;
+  machine_control_encode(incoming, MACHINE_CONTROL_REQUEST, &control);
+  irq = true;
+  poll_radio();
+  CHECK(sensor_count == 6U && interval_minutes == 60U && measurement_requested);
+  tick += RADIO_CONTROL_REPLY_DELAY_MS;
+  poll_radio();
+  CHECK(machine_control_decode(sent, MACHINE_CONTROL_RESPONSE, &response));
+  CHECK(response.id == control.id && response.interval == 60U && response.sensors == 6U);
+  incoming[1]++;
+  irq = true;
+  poll_radio();
+  CHECK(!control_reply_pending && sensor_count == 6U && interval_minutes == 60U);
+  test_result = 1;
+}
+
+static void next_day(HistDateTime *date)
+{
+  static const uint8_t days[] = {31U, 28U, 31U, 30U, 31U, 30U, 31U, 31U, 30U, 31U, 30U, 31U};
+  uint8_t limit = days[date->month - 1U];
+  if (date->month == 2U && (date->year % 4U) == 0U) limit = 29U;
+  if (++date->day > limit)
+  {
+    date->day = 1U;
+    if (++date->month > 12U)
+    {
+      date->month = 1U;
+      date->year++;
+    }
+  }
+}
+
+static MachinePacket sample(float first, float second, bool second_valid)
+{
+  MachinePacket packet = {0};
+  packet.sensor_valid[0] = true;
+  packet.sensor_temperature[0] = first;
+  packet.sensor_valid[1] = second_valid;
+  packet.sensor_temperature[1] = second;
+  packet.sensor_valid[4] = true;
+  packet.sensor_temperature[4] = 99.0f;
+  return packet;
+}
+
+static MachineHistory request_day(uint8_t id, HistDateTime date)
+{
+  MachineHistory request = {id, MACHINE_HISTORY_OP_DAY, 0U, date.year, date.month, date.day};
+  MachineHistory response;
+  uint8_t wire[MACHINE_HISTORY_SIZE];
+  machine_history_encode_request(wire, &request);
+  if (!machine_history_decode_request(wire, &request)) return (MachineHistory){.status = 0xFFU};
+  hist_handle_request(&request, &response);
+  machine_history_encode_response(wire, &response);
+  if (!machine_history_decode_response(wire, &response)) response.status = 0xFEU;
+  return response;
+}
+
+static void run_history_tests(void)
+{
+  HistDateTime date = {26U, 12U, 1U, 10U, 0U, 0U};
+  MachinePacket packet = sample(20.0f, 22.0f, true);
+  MachineHistory response;
+  uint8_t wire[MACHINE_HISTORY_SIZE];
+
+  memset(flash_pages, 0xFF, sizeof(flash_pages));
+  rtc_now = date;
+  rtc_enabled = true;
+  hist_init();
+  hist_add_sample(&packet, 4U);
+  CHECK(!hist_current.active);
+  response = request_day(1U, date);
+  CHECK(response.status == MACHINE_HISTORY_NO_CLOCK);
+
+  MachineHistory time = {2U, MACHINE_HISTORY_OP_TIME, 0U, 26U, 12U, 1U, 10U, 0U, 0U};
+  machine_history_encode_request(wire, &time);
+  CHECK(machine_history_decode_request(wire, &time));
+  hist_handle_request(&time, &response);
+  CHECK(response.status == MACHINE_HISTORY_OK && rtc_set_once);
+  rtc_now.hour = 12U;
+  time.hour = 3U;
+  hist_handle_request(&time, &response);
+  CHECK(response.status == MACHINE_HISTORY_OK && rtc_now.hour == 12U);
+
+  hist_init();
+  rtc_now = date;
+  hist_add_sample(&packet, 4U);
+  packet = sample(21.0f, 0.0f, false);
+  hist_add_sample(&packet, 4U);
+  CHECK(hist_current.count[0] == 2U && hist_current.count[1] == 1U && hist_current.count[2] == 0U);
+
+  /* An hourly checkpoint survives a restart and still counts after a day change. */
+  rtc_now.hour = 11U;
+  hist_poll();
+  CHECK(!hist_current.dirty);
+  memset(&hist_current, 0, sizeof(hist_current));
+  hist_init();
+  CHECK(hist_current.active && hist_current.count[0] == 2U && hist_current.sum[0] == 410);
+  next_day(&rtc_now);
+  hist_init();
+  response = request_day(3U, date);
+  CHECK(response.status == MACHINE_HISTORY_OK && response.mask == 0x03U);
+  CHECK(response.average[0] == 205 && response.average[1] == 220);
+  response = request_day(4U, rtc_now);
+  CHECK(response.status == MACHINE_HISTORY_NO_DATA);
+
+  /* A power loss before the commit marker leaves no half-finished record. */
+  date = rtc_now;
+  packet = sample(-5.26f, 0.0f, false);
+  hist_add_sample(&packet, 1U);
+  next_day(&rtc_now);
+  writes_until_failure = 1;
+  hist_poll();
+  writes_until_failure = -1;
+  CHECK(hist_storage_error);
+  response = request_day(5U, date);
+  CHECK(response.status == MACHINE_HISTORY_NO_DATA);
+  hist_storage_error = false;
+
+  /* The record ring keeps at least the newest 31 days across page swaps. */
+  memset(flash_pages, 0xFF, sizeof(flash_pages));
+  memset(&hist_current, 0, sizeof(hist_current));
+  date = (HistDateTime){26U, 1U, 1U, 0U, 0U, 0U};
+  rtc_now = date;
+  HistDateTime first = date, newest = date, oldest_kept = date;
+  for (uint16_t day = 0U; day < 260U; ++day)
+  {
+    packet = sample((float)(day % 40U) - 10.0f, 0.0f, false);
+    rtc_now = date;
+    hist_add_sample(&packet, 1U);
+    newest = date;
+    next_day(&date);
+    if ((day % 3U) == 0U)
+    {
+      rtc_now.hour = 12U;
+      hist_poll();
+      rtc_now = date;
+    }
+  }
+  rtc_now = date;
+  hist_poll();
+  CHECK(!hist_storage_error && flash_erases > 0U);
+  oldest_kept = newest;
+  for (uint8_t i = 0U; i < MACHINE_HISTORY_DAYS - 1U; ++i)
+    machine_date_previous(&oldest_kept.year, &oldest_kept.month, &oldest_kept.day);
+  response = request_day(6U, newest);
+  CHECK(response.status == MACHINE_HISTORY_OK && response.average[0] == (int16_t)(((259 % 40) - 10) * 10));
+  response = request_day(7U, oldest_kept);
+  CHECK(response.status == MACHINE_HISTORY_OK);
+  response = request_day(8U, first);
+  CHECK(response.status == MACHINE_HISTORY_NO_DATA);
   test_result = 1;
 }
 
 void test_done(void) { for (;;) {} }
-int main(void) { run_tests(); test_done(); return 0; }
+int main(void) { run_tests(); if (test_result == 1) { test_result = 0; run_history_tests(); } test_done(); return 0; }

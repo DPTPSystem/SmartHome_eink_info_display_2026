@@ -18,6 +18,16 @@ typedef struct
   uint8_t indoor_humidity_high, indoor_humidity_low;
 } Statistics_Day;
 
+/* Kulteri hocserelo napi atlag tizedfokban; a mask also 4 bitje a ervenyes
+ * csatornakat jelzi, a 0x10 bit azt, hogy a nap le volt kerdezve. */
+#define STATISTICS_HX_CHANNELS 4U
+#define STATISTICS_HX_KNOWN 0x10U
+typedef struct
+{
+  uint8_t year, month, day, mask;
+  int16_t average[STATISTICS_HX_CHANNELS];
+} StatisticsHxDay;
+
 HAL_StatusTypeDef Statistics_Init(void);
 HAL_StatusTypeDef Statistics_Advance(const RTC_DateTypeDef *date,
                                      const RTC_TimeTypeDef *time);

@@ -169,4 +169,10 @@ Ez az oldal a projekt fejlesztéséről folytatott beszélgetés és a kapcsoló
 
 83. A kültéri AM2320 és legfeljebb hat DS18B20 adata külön azonosított, 16 bájtos csomagban jut a beltérire; a nyugtázásig ismétlődik. A négy szivattyúérték és a két felső abszolút különbsége megjelenik. A két Debug build, a csomag-, kijelzés- és rádióállapot-teszt, valamint a beltéri runtime- és DS18B20-regresszió sikeres. A kültéri eszközön az AM2320 és négy DS18B20 érvényes értékét debuggerrel ellenőriztük; az eszköz nyugtára várt, miközben a beltérin még a régi firmware futott. A teljes rádiós adás-vétel és kijelzés két eszközös próbája még hátravan.
 84. A projektgazda megerősítette, hogy a két eszköz együtt tökéletesen működik, és a vett adatok megjelennek a kijelzőn.
-85. Az órafrissítéssel közös szivattyúmezők frissítési ablaka átnyúlt a statisztikán, ezért a szivattyúmezők külön részleges frissítést kaptak. A tényleges kijelzőablakokat a DEMO, LIVE és OFF statisztikamódban ARM-emuláción ellenőriztük; a javítás hardveres próbája még hátravan.
+85. Az órafrissítéssel közös szivattyúmezők frissítési ablaka átnyúlt a statisztikán, ezért a szivattyúmezők külön részleges frissítést kaptak. A tényleges kijelzőablakokat a DEMO, LIVE és OFF statisztikamódban ARM-emuláción ellenőriztük; a projektgazda visszajelzése szerint a javítás hardveren megfelelően működik.
+
+## Kültéri előzmények és statisztikanézetek
+
+86. A kültéri egység a hőcserélő 4 csatornájának napi átlagát és óránkénti checkpointját a Flash utolsó 4 lapján (0x0801E000) tárolja, 31 napos gyűrűben; az időt az LSE/RTC adja. A beltéri rádión (0xD6/0xD7) kéri le a lezárt napokat. Az RTC-t a beltéri csak érvénytelen óra esetén állítja.
+87. A beltéri statisztika 4 nézetet tud: külső+belső, gépház+belső, hőcserélő, kombinált. A nézet a KÜLTÉRI BEÁLLÍTÁS oldalon választható. Korlátok: Release-only funkciók, a gépház-statisztika csak RAM-ban él, a nézetválasztás nem perzisztens, 4 hőcserélő-csatorna, a mai nap nem kérhető le.
+88. Emulátoros tesztek (kültéri runtime, csomag, kijelzés, graph demo/live/off) és mindkét projekt Debug/Release buildje sikeres. A hardveres rádiós/Flash/RTC próba és a Release FW feltöltése hátravan; a hőszivattyú-hőfokjavaslat későbbre marad.

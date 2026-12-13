@@ -2,6 +2,7 @@
 #include "statistics_demo.h"
 #include "statistics_config.h"
 #include "app_ui.h"
+#include "machine_control.h"
 #include <string.h>
 
 volatile int test_result;
@@ -245,6 +246,36 @@ static void run_ui_tests(void)
   points[0].x = 750U; points[0].y = 420U;
   CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
   CHECK(first_row_byte == 0xFFU && AppUI_IsLedEnabled());
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 500U; points[0].y = 405U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  {
+    uint8_t operation, interval, sensors;
+    CHECK(AppUI_TakeMachineControl(&operation, &interval, &sensors));
+    CHECK(operation == MACHINE_CONTROL_READ);
+    AppUI_SetMachineControlResult(true, 15U, 4U);
+    CHECK(AppUI_Update() == EPD_UC8179_OK);
+    CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+    points[0].x = 510U; points[0].y = 130U;
+    CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+    CHECK(AppUI_TakeMachineControl(&operation, &interval, &sensors));
+    CHECK(operation == MACHINE_CONTROL_WRITE && interval == 16U && sensors == 4U);
+    CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+    points[0].x = 510U; points[0].y = 230U;
+    CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+    CHECK(!AppUI_TakeMachineControl(&operation, &interval, &sensors));
+    AppUI_SetMachineControlResult(true, 16U, 4U);
+    CHECK(AppUI_Update() == EPD_UC8179_OK);
+    CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+    CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+    CHECK(AppUI_TakeMachineControl(&operation, &interval, &sensors));
+    CHECK(operation == MACHINE_CONTROL_WRITE && interval == 16U && sensors == 5U);
+    AppUI_SetMachineControlResult(false, 0U, 0U);
+    CHECK(AppUI_Update() == EPD_UC8179_OK);
+    CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+    points[0].x = 770U; points[0].y = 450U;
+    CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  }
   AppUI_StatisticsMode initial = AppUI_GetStatisticsMode();
   AppUI_StatisticsMode next = initial == APP_UI_STATISTICS_OFF ? APP_UI_STATISTICS_DEMO :
                               initial == APP_UI_STATISTICS_DEMO ? APP_UI_STATISTICS_LIVE :
@@ -478,6 +509,42 @@ static void run_tests(void)
   CHECK(StatisticsGraph_Queue(&display, sparse, &date, false) == EPD_UC8179_INVALID_NUMBER);
   date.Year = 25U; date.Month = 2U; date.Date = 29U;
   CHECK(StatisticsGraph_Queue(&display, sparse, &date, false) == EPD_UC8179_INVALID_ARGUMENT);
+
+  /* Gephaz es hocserelo nezetek. */
+  {
+    static StatisticsHxDay hx[STATISTICS_DAYS];
+    static Statistics_Day machine[STATISTICS_DAYS];
+    Statistics_Day indoor_only[STATISTICS_DAYS] = {0};
+    date.Year = 25U; date.Month = 3U; date.Date = 10U;
+    hx[0] = (StatisticsHxDay){25, 3, 10, STATISTICS_HX_KNOWN | 0x05U, {400, 0, -120, 0}};
+    machine[0] = (Statistics_Day){25, 3, 10, STATISTICS_OUTDOOR_VALID, 22, 18, 60, 40, 0, 0, 0, 0};
+    indoor_only[0] = (Statistics_Day){25, 3, 10, STATISTICS_OUTDOOR_VALID, 30, 25, 80, 70, 0, 0, 0, 0};
+    CHECK(StatisticsGraph_QueueView(&display, STAT_VIEW_EXCHANGER, NULL, NULL, hx, &date,
+                                    false, false) == EPD_UC8179_OK);
+    render(42U, 0U); CHECK(pixel(775U));
+    render(172U, 0U); CHECK(pixel(773U) && !pixel(775U + 11U));
+    render(128U, 0U); CHECK(!pixel(773U));
+    CHECK(EPD_UC8179_RefreshPartial(&display) == EPD_UC8179_OK);
+    CHECK(EPD_UC8179_BeginFrame(&display, EPD_UC8179_COLOR_WHITE) == EPD_UC8179_OK);
+    CHECK(StatisticsGraph_QueueView(&display, STAT_VIEW_MACHINE, indoor_only, machine, NULL,
+                                    &date, false, false) == EPD_UC8179_OK);
+    CHECK(column_has_bar(773U));
+    CHECK(EPD_UC8179_RefreshPartial(&display) == EPD_UC8179_OK);
+    CHECK(EPD_UC8179_BeginFrame(&display, EPD_UC8179_COLOR_WHITE) == EPD_UC8179_OK);
+    CHECK(StatisticsGraph_QueueView(&display, STAT_VIEW_MACHINE, indoor_only, NULL, NULL,
+                                    &date, false, false) == EPD_UC8179_OK);
+    CHECK(!column_has_bar(773U));
+    CHECK(EPD_UC8179_RefreshPartial(&display) == EPD_UC8179_OK);
+    CHECK(EPD_UC8179_BeginFrame(&display, EPD_UC8179_COLOR_WHITE) == EPD_UC8179_OK);
+    CHECK(StatisticsGraph_QueueView(&display, STAT_VIEW_COMBINED, statistics_demo, NULL, hx,
+                                    &date, true, true) == EPD_UC8179_OK);
+    for (uint16_t y = 58U; y < 66U; y++)
+      render(y, 0U);
+    CHECK(EPD_UC8179_RefreshPartial(&display) == EPD_UC8179_OK);
+    CHECK(EPD_UC8179_BeginFrame(&display, EPD_UC8179_COLOR_WHITE) == EPD_UC8179_OK);
+    CHECK(StatisticsGraph_QueueView(&display, STAT_VIEW_COUNT, NULL, NULL, NULL, &date,
+                                    false, false) == EPD_UC8179_INVALID_ARGUMENT);
+  }
   run_ui_tests();
   if (test_result != 0) return;
   run_inversion_tests();
