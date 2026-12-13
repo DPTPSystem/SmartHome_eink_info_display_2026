@@ -17,6 +17,7 @@ def main():
     parser.add_argument("--machine-packet", action="store_true", help="Test machine-room packet")
     parser.add_argument("--outdoor-runtime", action="store_true", help="Test outdoor measurements and radio")
     parser.add_argument("--machine-display", action="store_true", help="Test machine-room display fields")
+    parser.add_argument("--heating", action="store_true", help="Test heating optimizer")
     args = parser.parse_args()
     gcc = str(Path(args.toolchain) / "arm-none-eabi-gcc")
     nm = str(Path(args.toolchain) / "arm-none-eabi-nm")
@@ -48,7 +49,8 @@ def main():
                 raise SystemExit("Indoor and outdoor control headers differ")
             if indoor.with_name("machine_history.h").read_bytes() != outdoor.with_name("machine_history.h").read_bytes():
                 raise SystemExit("Indoor and outdoor history headers differ")
-        sources = ([root / "tests" / "machine_display_test.c"] if args.machine_display else
+        sources = ([root / "tests" / "heating_optimizer_test.c"] if args.heating else
+                   [root / "tests" / "machine_display_test.c"] if args.machine_display else
                    [root / "tests" / "outdoor_runtime_test.c"] if args.outdoor_runtime else
                    [root / "tests" / "machine_packet_test.c"] if args.machine_packet else
                    [root / "tests" / "settings_runtime_test.c"] if args.runtime else
@@ -92,7 +94,9 @@ def main():
         result = struct.unpack("<i", machine.mem_read(symbols["test_result"], 4))[0]
         if result != 1:
             raise SystemExit(f"Test failed at C line {result}")
-        if args.machine_display:
+        if args.heating:
+            print("PASS: heating optimizer rules, defrost, learning, limits and persistence")
+        elif args.machine_display:
             print("PASS: machine display positions, absolute difference and missing readings")
         elif args.outdoor_runtime:
             print("PASS: outdoor sensors, packet retries, acknowledgements and radio recovery")

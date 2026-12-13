@@ -44,6 +44,25 @@ uint8_t AppUI_GetFloorSensorCount(void);
 #ifndef DEBUG
 bool AppUI_TakeMachineControl(uint8_t *operation, uint8_t *interval, uint8_t *sensors);
 void AppUI_SetMachineControlResult(bool valid, uint8_t interval, uint8_t sensors);
+
+#define APP_UI_HEATING_SET_TARGET  1U
+#define APP_UI_HEATING_SET_ENABLED 2U
+#define APP_UI_HEATING_CLEAR       3U
+
+typedef struct
+{
+  bool enabled;
+  bool recommendation;
+  uint8_t recommended_c;
+  uint8_t current_c;
+  uint8_t confidence;
+  uint16_t valid_hours;
+  int16_t target;
+  const char *reason;
+} AppUI_HeatingView;
+
+void AppUI_SetHeating(const AppUI_HeatingView *view);
+bool AppUI_TakeHeatingAction(uint8_t *action, int16_t *value);
 #endif
 EPD_UC8179_Status AppUI_SetFloor(uint8_t index, bool valid, float temperature);
 EPD_UC8179_Status AppUI_ProcessTouchFrame(

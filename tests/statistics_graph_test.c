@@ -251,6 +251,10 @@ static void run_ui_tests(void)
   CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
   {
     uint8_t operation, interval, sensors;
+    CHECK(!AppUI_TakeMachineControl(&operation, &interval, &sensors));
+    points[0].x = 100U; points[0].y = 420U;
+    CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+    CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
     CHECK(AppUI_TakeMachineControl(&operation, &interval, &sensors));
     CHECK(operation == MACHINE_CONTROL_READ);
     AppUI_SetMachineControlResult(true, 15U, 4U);
@@ -258,15 +262,13 @@ static void run_ui_tests(void)
     CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
     points[0].x = 510U; points[0].y = 130U;
     CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
-    CHECK(AppUI_TakeMachineControl(&operation, &interval, &sensors));
-    CHECK(operation == MACHINE_CONTROL_WRITE && interval == 16U && sensors == 4U);
+    CHECK(!AppUI_TakeMachineControl(&operation, &interval, &sensors));
     CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
     points[0].x = 510U; points[0].y = 230U;
     CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
     CHECK(!AppUI_TakeMachineControl(&operation, &interval, &sensors));
-    AppUI_SetMachineControlResult(true, 16U, 4U);
-    CHECK(AppUI_Update() == EPD_UC8179_OK);
     CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+    points[0].x = 500U; points[0].y = 420U;
     CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
     CHECK(AppUI_TakeMachineControl(&operation, &interval, &sensors));
     CHECK(operation == MACHINE_CONTROL_WRITE && interval == 16U && sensors == 5U);
@@ -276,7 +278,35 @@ static void run_ui_tests(void)
     points[0].x = 770U; points[0].y = 450U;
     CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
   }
-  AppUI_StatisticsMode initial = AppUI_GetStatisticsMode();
+  {
+    uint8_t action;
+    int16_t value;
+    CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+    points[0].x = 390U; points[0].y = 410U;
+    CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+    CHECK(!AppUI_TakeHeatingAction(&action, &value));
+    CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+    points[0].x = 550U; points[0].y = 130U;
+    CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+    CHECK(AppUI_TakeHeatingAction(&action, &value));
+    CHECK(action == APP_UI_HEATING_SET_TARGET && value == 225);
+    CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+    points[0].x = 300U; points[0].y = 230U;
+    CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+    CHECK(AppUI_TakeHeatingAction(&action, &value));
+    CHECK(action == APP_UI_HEATING_SET_ENABLED && value == 0);
+    CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+    points[0].y = 310U;
+    CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+    CHECK(!AppUI_TakeHeatingAction(&action, &value));
+    CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+    CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+    CHECK(AppUI_TakeHeatingAction(&action, &value));
+    CHECK(action == APP_UI_HEATING_CLEAR);
+    CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+    points[0].x = 770U; points[0].y = 450U;
+    CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  }  AppUI_StatisticsMode initial = AppUI_GetStatisticsMode();
   AppUI_StatisticsMode next = initial == APP_UI_STATISTICS_OFF ? APP_UI_STATISTICS_DEMO :
                               initial == APP_UI_STATISTICS_DEMO ? APP_UI_STATISTICS_LIVE :
                                                                   APP_UI_STATISTICS_OFF;

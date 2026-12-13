@@ -176,3 +176,8 @@ Ez az oldal a projekt fejlesztéséről folytatott beszélgetés és a kapcsoló
 86. A kültéri egység a hőcserélő 4 csatornájának napi átlagát és óránkénti checkpointját a Flash utolsó 4 lapján (0x0801E000) tárolja, 31 napos gyűrűben; az időt az LSE/RTC adja. A beltéri rádión (0xD6/0xD7) kéri le a lezárt napokat. Az RTC-t a beltéri csak érvénytelen óra esetén állítja.
 87. A beltéri statisztika 4 nézetet tud: külső+belső, gépház+belső, hőcserélő, kombinált. A nézet a KÜLTÉRI BEÁLLÍTÁS oldalon választható. Korlátok: Release-only funkciók, a gépház-statisztika csak RAM-ban él, a nézetválasztás nem perzisztens, 4 hőcserélő-csatorna, a mai nap nem kérhető le.
 88. Emulátoros tesztek (kültéri runtime, csomag, kijelzés, graph demo/live/off) és mindkét projekt Debug/Release buildje sikeres. A hardveres rádiós/Flash/RTC próba és a Release FW feltöltése hátravan; a hőszivattyú-hőfokjavaslat későbbre marad.
+
+## Fűtésoptimalizálás
+
+89. Új `heating_optimizer.h` (header-only): órás napló, szintbecslés, defrost-állapotgép, napi javaslat (R01–R06), verziózott CRC-s Flash-blob (0x0801E800, FLASH 122K). Főoldali javaslat-mező és `FUTES >` beállítóoldal (cél, BE/KI, adat törlés kétlépéses). Csak Release.
+90. Tesztek: `--heating` (T01–T15 jellegű esetek + tárolás), runtime, csomag, kijelzés, kültéri, graph demo/live/off; a graph-teszt elavult kültéri-oldal lépései frissítve (MENTES-re küld), utasításkorlát 3e9. Debug 123 176 B, Release 105 376 B text. Hardveres próba és a Release FW feltöltése hátravan.
