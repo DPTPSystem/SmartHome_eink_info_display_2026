@@ -266,6 +266,8 @@ static bool machine_control_request;
 static bool machine_control_pending;
 static bool machine_control_valid;
 static bool machine_config_dirty;
+static bool machine_config_changed;
+static bool machine_control_failed;
 #endif
 static StatisticsView statistics_view = STAT_VIEW_OUTDOOR;
 static const StatisticsHxDay *statistics_hx;
@@ -1075,6 +1077,7 @@ static EPD_UC8179_Status draw_config_page(void)
 #ifndef DEBUG
     {"KULTERI >", 460U, 400U, EPD_UC8179_TEXT_SIZE_16},
 #endif
+    {"RESET", 640U, 400U, EPD_UC8179_TEXT_SIZE_16},
     {"<", DETAIL_BACK_X, DETAIL_BACK_Y, EPD_UC8179_TEXT_SIZE_32}
   };
   EPD_UC8179_Status status;
@@ -1105,7 +1108,9 @@ static EPD_UC8179_Status draw_machine_config_page(void)
                      (char)('0' + machine_interval % 10U), '\0'};
   char sensors[] = {(char)('0' + machine_sensors), '\0'};
   const char *state = machine_control_pending ? "VARAKOZAS..." :
-                      machine_control_valid ? "BEALLITVA" : "NINCS VALASZ";
+                      machine_config_changed ? "VALTOZTATVA - ERINTSD: MENTES" :
+                      machine_control_valid ? "BEALLITVA" :
+                      machine_control_failed ? "NINCS VALASZ" : "ALLITSD BE, MAJD MENTES";
   static const char *const view_names[STAT_VIEW_COUNT] =
       {"KULSO+BELSO", "GEPHAZ+BELSO", "HOCSERELO", "KOMBINALT"};
   const struct { const char *text; uint16_t x, y; EPD_UC8179_TextSize size; } labels[] =
@@ -1124,6 +1129,7 @@ static EPD_UC8179_Status draw_machine_config_page(void)
     {view_names[statistics_view], 360U, 300U, EPD_UC8179_TEXT_SIZE_24},
     {state, 70U, 365U, EPD_UC8179_TEXT_SIZE_16},
     {"UJRA", 70U, 410U, EPD_UC8179_TEXT_SIZE_16},
+    {"MENTES", 420U, 410U, EPD_UC8179_TEXT_SIZE_16},
     {"<", DETAIL_BACK_X, DETAIL_BACK_Y, EPD_UC8179_TEXT_SIZE_32}
   };
   EPD_UC8179_Status status;
@@ -1155,6 +1161,8 @@ static void request_machine_control(uint8_t operation)
   machine_control_request = true;
   machine_control_pending = true;
   machine_control_valid = false;
+  machine_config_changed = false;
+  machine_control_failed = false;
 }
 
 static EPD_UC8179_Status adjust_machine_config(const GT911_TouchPoint *point)
@@ -1172,7 +1180,14 @@ static EPD_UC8179_Status adjust_machine_config(const GT911_TouchPoint *point)
     statistics_dirty = true;
     return draw_machine_config_page();
   }
-  if (machine_control_pending || !machine_control_valid) return EPD_UC8179_OK;
+  if (point->x >= 400U && point->x <= 600U &&
+      point->y >= 395U && point->y <= 445U)
+  {
+    if (machine_control_pending) return EPD_UC8179_OK;
+    request_machine_control(MACHINE_CONTROL_WRITE);
+    return draw_machine_config_page();
+  }
+  if (machine_control_pending) return EPD_UC8179_OK;
   bool decrease = point->x >= 335U && point->x <= 400U;
   bool increase = point->x >= 480U && point->x <= 550U;
   if (!decrease && !increase) return EPD_UC8179_OK;
@@ -1189,7 +1204,7 @@ static EPD_UC8179_Status adjust_machine_config(const GT911_TouchPoint *point)
     else return EPD_UC8179_OK;
   }
   else return EPD_UC8179_OK;
-  request_machine_control(MACHINE_CONTROL_WRITE);
+  machine_config_changed = true;
   return draw_machine_config_page();
 }
 #endif
@@ -1623,14 +1638,18 @@ static EPD_UC8179_Status process_touch_frame(
     if (current_page == APP_PAGE_CONFIG)
     {
 #ifndef DEBUG
-      if (point->x >= 440U && point->x <= 740U &&
+      if (point->x >= 440U && point->x <= 600U &&
           point->y >= 390U && point->y <= 435U)
       {
         current_page = APP_PAGE_MACHINE_CONFIG;
-        request_machine_control(MACHINE_CONTROL_READ);
         return draw_machine_config_page();
       }
 #endif
+      if (point->x >= 620U && point->x <= 740U &&
+          point->y >= 390U && point->y <= 435U)
+      {
+        NVIC_SystemReset();
+      }
       return adjust_config(point);
     }
     if ((current_page == APP_PAGE_CLOCK_SETTINGS) &&
@@ -1715,6 +1734,7 @@ void AppUI_SetMachineControlResult(bool valid, uint8_t interval, uint8_t sensors
 {
   machine_control_pending = false;
   machine_control_valid = valid;
+  machine_control_failed = !valid;
   if (valid)
   {
     machine_interval = interval;

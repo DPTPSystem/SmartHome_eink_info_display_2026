@@ -69,7 +69,7 @@
 #define NRF_ACK_WINDOW_MS 1800U
 #define PERIPHERAL_RETRY_MS 5000U
 #define MACHINE_COMMAND_INTERVAL_MS 500U
-#define MACHINE_COMMAND_TIMEOUT_MS 10000U
+#define MACHINE_COMMAND_TIMEOUT_MS 60000U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -736,6 +736,12 @@ int main(void)
         else
         {
           AppUI_SetPeripheralError(APP_UI_ERROR_NRF_TX, false);
+          if (heartbeat_led_enabled)
+          {
+            HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+            HAL_Delay(40U);
+            HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+          }
           nrf_ready = NRF24_Listen();
           AppUI_SetPeripheralError(APP_UI_ERROR_NRF_LISTEN, !nrf_ready);
         }
