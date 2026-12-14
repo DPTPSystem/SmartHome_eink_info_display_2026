@@ -9,6 +9,8 @@
 #include "heating_optimizer.h"
 #endif
 
+#define FULL_REFRESH_INTERVAL_MS 3600000U
+
 /* Kezdolap: ora es datum */
 #define HOME_TIME_X             40U
 #define HOME_TIME_Y             12U
@@ -219,6 +221,7 @@ static struct
   float temperature;
 } floor_measurements[APP_UI_FLOOR_SENSOR_MAX];
 static bool floor_dirty;
+static uint32_t last_full_refresh;
 static const uint16_t floor_x[] =
 {
   HOME_FLOOR_1_X, HOME_FLOOR_2_X, HOME_FLOOR_3_X,
@@ -521,24 +524,23 @@ static EPD_UC8179_Status draw_heating_fields(void)
   }
   else text_append(lines[0], &length, heating_view.enabled ? "FUTES OPTIMALIZALAS" : "FUTES OPT.: KI");
   length = 0U; lines[1][0] = '\0';
-  text_append(lines[1], &length, "JELENLEGI: ");
+  text_append(lines[1], &length, "ELORE BECS:");
   if (heating_view.current_c != 0U)
   {
     text_append_number(lines[1], &length, heating_view.current_c);
     text_append(lines[1], &length, "C");
   }
   else text_append(lines[1], &length, "--");
-  text_append(lines[1], &length, "  CEL: ");
+  text_append(lines[1], &length, " BELSO CEL:");
   text_append_target(lines[1], &length, heating_view.target);
   text_append(lines[1], &length, "C");
   length = 0U; lines[2][0] = '\0';
   text_append(lines[2], &length, heating_view.reason);
   length = 0U; lines[3][0] = '\0';
-  text_append(lines[3], &length, "BIZALOM ");
+  text_append(lines[3], &length, "ADATSZINT ");
   text_append_number(lines[3], &length, heating_view.confidence);
-  text_append(lines[3], &length, "/3  ADAT ");
+  text_append(lines[3], &length, "/3 ERV. ORA ");
   text_append_number(lines[3], &length, heating_view.valid_hours);
-  text_append(lines[3], &length, " ORA");
   for (uint8_t i = 0U; i < 4U; ++i)
   {
     EPD_UC8179_Status status = EPD_UC8179_DrawTextField(epd_display, lines[i], 14U, line_y[i], 372U,
@@ -882,6 +884,13 @@ static EPD_UC8179_Status refresh_settings_fields(bool refresh_time,
   return EPD_UC8179_RefreshPartial(epd_display);
 }
 
+static EPD_UC8179_Status refresh_full_frame(void)
+{
+  EPD_UC8179_Status status = EPD_UC8179_Refresh(epd_display);
+  if (status == EPD_UC8179_OK) last_full_refresh = HAL_GetTick();
+  return status;
+}
+
 static EPD_UC8179_Status draw_settings_page(void)
 {
   static const struct
@@ -963,7 +972,7 @@ static EPD_UC8179_Status draw_settings_page(void)
   {
     return status;
   }
-  return EPD_UC8179_Refresh(epd_display);
+  return refresh_full_frame();
 }
 
 static EPD_UC8179_Status draw_first_page(void)
@@ -1043,7 +1052,7 @@ static EPD_UC8179_Status draw_first_page(void)
   if (status != EPD_UC8179_OK) return status;
 #endif
 
-  status = EPD_UC8179_Refresh(epd_display);
+  status = refresh_full_frame();
   if (status == EPD_UC8179_OK)
   {
     remember_displayed_rtc(&current_time, &current_date);
@@ -1107,7 +1116,7 @@ static EPD_UC8179_Status draw_statistics_page(void)
                                EPD_UC8179_TEXT_SIZE_16, EPD_UC8179_COLOR_BLACK);
   }
   if (status != EPD_UC8179_OK) return status;
-  status = EPD_UC8179_Refresh(epd_display);
+  status = refresh_full_frame();
   if (status == EPD_UC8179_OK)
   {
     remember_displayed_rtc(&time, &date);
@@ -1188,7 +1197,7 @@ static EPD_UC8179_Status draw_config_page(void)
                                  labels[i].size, EPD_UC8179_COLOR_BLACK);
     if (status != EPD_UC8179_OK) return status;
   }
-  status = EPD_UC8179_Refresh(epd_display);
+  status = refresh_full_frame();
   if (status == EPD_UC8179_OK) remember_displayed_rtc(&time, &date);
   return status;
 }
@@ -1240,7 +1249,7 @@ static EPD_UC8179_Status draw_machine_config_page(void)
                                  labels[i].y, labels[i].size, EPD_UC8179_COLOR_BLACK);
     if (status != EPD_UC8179_OK) return status;
   }
-  status = EPD_UC8179_Refresh(epd_display);
+  status = refresh_full_frame();
   if (status == EPD_UC8179_OK)
   {
     remember_displayed_rtc(&time, &date);
@@ -1314,12 +1323,12 @@ static EPD_UC8179_Status draw_heating_page(void)
   RTC_DateTypeDef date = {0};
   char target[8];
   uint8_t length = 0U;
-  const char *state = heating_clear_confirm ? "ERINTSD MEG: ADAT TORLES" :
+  const char *state = heating_clear_confirm ? "ERINTSD MEG: TORLES" :
                       "AJANLAT CSAK TAJEKOZTATO, NEM VEZEREL";
   const struct { const char *text; uint16_t x, y; EPD_UC8179_TextSize size; } labels[] =
   {
     {"FUTES BEALLITAS", 230U, 12U, EPD_UC8179_TEXT_SIZE_16},
-    {"CEL HOFOK", 70U, 120U, EPD_UC8179_TEXT_SIZE_24},
+    {"BELSO CEL", 70U, 120U, EPD_UC8179_TEXT_SIZE_24},
     {"-", 360U, 120U, EPD_UC8179_TEXT_SIZE_24},
     {target, 420U, 120U, EPD_UC8179_TEXT_SIZE_24},
     {"+", 520U, 120U, EPD_UC8179_TEXT_SIZE_24},
@@ -1346,7 +1355,7 @@ static EPD_UC8179_Status draw_heating_page(void)
                                  labels[i].y, labels[i].size, EPD_UC8179_COLOR_BLACK);
     if (status != EPD_UC8179_OK) return status;
   }
-  status = EPD_UC8179_Refresh(epd_display);
+  status = refresh_full_frame();
   if (status == EPD_UC8179_OK)
   {
     remember_displayed_rtc(&time, &date);
@@ -2015,6 +2024,21 @@ EPD_UC8179_Status AppUI_ProcessTouchFrame(
 EPD_UC8179_Status AppUI_Update(void)
 {
   EPD_UC8179_Status status;
+  if ((uint32_t)(HAL_GetTick() - last_full_refresh) >= FULL_REFRESH_INTERVAL_MS)
+  {
+    if (current_page == APP_PAGE_HOME) return draw_first_page();
+    if (current_page == APP_PAGE_CLOCK_SETTINGS)
+    {
+      status = update_settings_page();
+      return status == EPD_UC8179_OK ? draw_settings_page() : status;
+    }
+    if (current_page == APP_PAGE_STATISTICS) return draw_statistics_page();
+#ifndef DEBUG
+    if (current_page == APP_PAGE_MACHINE_CONFIG) return draw_machine_config_page();
+    if (current_page == APP_PAGE_HEATING_CONFIG) return draw_heating_page();
+#endif
+    return draw_config_page();
+  }
   if (current_page == APP_PAGE_HOME)
   {
     status = update_clock_display();

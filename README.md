@@ -130,6 +130,10 @@ A Debug build mérete 119 032 B text, 36 B data és 6 960 B BSS. A módváltás,
 
 A beltéri egység a gépházi csomagokból (DS1–DS4, beltéri hőmérséklet) órás naplót, hőszivattyú-szintet és defrost-állapotot épít, és naponta egyszer (7:00-kor) egész fokos előremenő-hőfok javaslatot (25–45 °C) számol. A hőszivattyút nem vezérli. A javaslat a főoldal alsó részén jelenik meg (`Core\Inc\heating_optimizer.h`, hardverfüggetlen), a cél hőfok és a BE/KI kapcsoló, valamint a tanult adat törlése a BEÁLLÍTÁSOK → `FUTES >` oldalon állítható. A tanult adat a Flash 0x0801E800 lapján él (napi mentés és beállításváltáskor, CRC-vel). Korlátok: a szint csak a DS2-ből következtetett, a küszöbök konzervatív alapértékek és hardveren hangolandók, a defrost 15 perces mintavételnél kimaradhat, kültéri hőmérséklet nincs bevonva. Teszt: `python tests\run_statistics_test.py --heating --toolchain <ARM-GCC-bin>`.
 
+A főoldali `ELORE BECS` a DS2 alapján becsült előremenő vízhőmérsékleti szint, nem a pillanatnyi beltéri hőmérséklet vagy a hőszivattyú tényleges beállítása. A `BELSO CEL` a kívánt beltéri hőmérséklet; az `ADATSZINT` az érvényes órák számából meghatározott tanulási fokozat.
+
+A részleges frissítések okozta szellemkép csökkentésére a beltéri kijelző az utolsó sikeres teljes frissítéstől számított egy óra után az aktuális oldalt teljesen újrarajzolja. Az oldalak közötti váltáskor végzett teljes frissítés újraindítja ezt az időzítést; az óra átállítása nem befolyásolja. A hatékonyságot és az esetleges villanást fizikai kijelzőn kell ellenőrizni.
+
 ## Fordítás és hibakeresés VS Code-ban
 
 A projekt gyökérmappáját nyisd meg a VS Code-ban. A **Run and Debug** panelen választható a `Beltéri: Build + Debug (ST-LINK)` vagy a `Kültéri: Build + Debug (ST-LINK)`, illetve a megfelelő `Release feltöltés (ST-LINK)`; az `F5` a választott projektet fordítja és tölti fel. A debugger a `main` függvénynél megáll; újabb `F5`-tel folytatható a futás. A Release optimalizálás miatt a léptetés és változók megjelenítése korlátozott lehet. A `Ctrl+Shift+B` alapértelmezésben a beltéri Debug projektet fordítja; a többi buildfeladat a **Tasks: Run Build Task** menüből választható.

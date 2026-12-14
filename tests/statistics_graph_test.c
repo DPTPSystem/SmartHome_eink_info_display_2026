@@ -12,6 +12,12 @@ static uint8_t command;
 static unsigned windows, sent_rows, full_rows;
 static unsigned graph_refreshes;
 static unsigned all_refreshes;
+static unsigned full_refreshes;
+static uint32_t tick;
+static bool capture_ui_text;
+static char captured_heating[4][64];
+static char captured_settings_time[64];
+static bool captured_clear_confirmation;
 static bool first_data_row;
 static uint8_t first_row_byte;
 static uint8_t last_window[9];
@@ -28,6 +34,7 @@ static RTC_DateTypeDef now_date;
 
 const Statistics_Day *Statistics_GetDays(void) { return statistics_demo; }
 void Error_Handler(void) { test_result = -1; for (;;) {} }
+uint32_t HAL_GetTick(void) { return tick; }
 HAL_StatusTypeDef HAL_RTC_GetTime(RTC_HandleTypeDef *rtc, RTC_TimeTypeDef *time, uint32_t format)
 { (void)rtc; (void)format; *time = now_time; return HAL_OK; }
 HAL_StatusTypeDef HAL_RTC_GetDate(RTC_HandleTypeDef *rtc, RTC_DateTypeDef *date, uint32_t format)
@@ -68,6 +75,21 @@ static bool write_port(void *context, bool data, const uint8_t *bytes, uint16_t 
   if (!data)
   {
     command = bytes[0];
+    if (command == 0x10U) full_refreshes++;
+    if (command == 0x13U && capture_ui_text)
+    {
+      for (uint8_t i = 0U; i < display.frame_item_count; ++i)
+      {
+        const EPD_UC8179_TextItem *item = &display.frame_items[i];
+        if (item->x == 14U && item->y >= 282U && item->y <= 354U &&
+            (item->y - 282U) % 24U == 0U)
+          strcpy(captured_heating[(item->y - 282U) / 24U], item->text);
+        if (item->x == 205U && item->y == 130U)
+          strcpy(captured_settings_time, item->text);
+        if (strcmp(item->text, "ERINTSD MEG: TORLES") == 0)
+          captured_clear_confirmation = true;
+      }
+    }
     if (command == 0x13U) { all_refreshes++; first_data_row = true; }
     if (command == 0x13U && display.row_renderer != NULL) graph_refreshes++;
   }
@@ -450,6 +472,74 @@ static void run_floor_position_tests(void)
   }
 }
 
+static void run_full_refresh_tests(void)
+{
+  static RTC_HandleTypeDef rtc;
+  GT911_TouchPoint points[GT911_MAX_TOUCHES] = {{0}};
+  AppUI_HeatingView view = {true, true, 32U, 31U, 2U, 120U, 230, "BELSO HIDEG, EMELES"};
+  unsigned before;
+
+  tick = 0xFFFFF000U;
+  capture_ui_text = true;
+  AppUI_SetHeating(&view);
+  CHECK(AppUI_Init(&display, &rtc) == EPD_UC8179_OK);
+  CHECK(strcmp(captured_heating[0], "AJANLOTT ELOREMENO: 32C") == 0);
+  CHECK(strcmp(captured_heating[1], "ELORE BECS:31C BELSO CEL:23.0C") == 0);
+  CHECK(strcmp(captured_heating[3], "ADATSZINT 2/3 ERV. ORA 120") == 0);
+
+  before = full_refreshes;
+  tick += 3599999U;
+  CHECK(AppUI_Update() == EPD_UC8179_OK && full_refreshes == before);
+  tick++;
+  CHECK(AppUI_Update() == EPD_UC8179_OK && full_refreshes == before + 1U);
+  CHECK(AppUI_Update() == EPD_UC8179_OK && full_refreshes == before + 1U);
+
+  tick += 1800000U;
+  points[0].x = 750U; points[0].y = 420U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  before = full_refreshes;
+  tick += 1800000U;
+  CHECK(AppUI_Update() == EPD_UC8179_OK && full_refreshes == before);
+  tick += 1800000U;
+  CHECK(AppUI_Update() == EPD_UC8179_OK && full_refreshes == before + 1U);
+
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 390U; points[0].y = 410U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 300U; points[0].y = 310U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  captured_clear_confirmation = false;
+  tick += 3600000U;
+  before = full_refreshes;
+  CHECK(AppUI_Update() == EPD_UC8179_OK && full_refreshes == before + 1U);
+  CHECK(captured_clear_confirmation);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  {
+    uint8_t action;
+    int16_t value;
+    CHECK(AppUI_TakeHeatingAction(&action, &value) && action == APP_UI_HEATING_CLEAR);
+  }
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 770U; points[0].y = 450U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 700U; points[0].y = 420U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 270U; points[0].y = 90U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  captured_settings_time[0] = '\0';
+  tick += 3600000U;
+  before = full_refreshes;
+  CHECK(AppUI_Update() == EPD_UC8179_OK && full_refreshes == before + 1U);
+  CHECK(strcmp(captured_settings_time, "11:32") == 0);
+  capture_ui_text = false;
+}
+
 static void run_tests(void)
 {
   RTC_DateTypeDef date = {0};
@@ -582,6 +672,8 @@ static void run_tests(void)
   run_clock_error_tests();
   if (test_result != 0) return;
   run_floor_position_tests();
+  if (test_result != 0) return;
+  run_full_refresh_tests();
   if (test_result != 0) return;
   test_result = 1;
 }
