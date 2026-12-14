@@ -59,3 +59,6 @@ A ház hőmérsékleti tényezője a hőszívattyú előremenő hőjéből és h
 ## 4. Hőszivattyú hőfok javaslat
 Ha marad flash lehetne egy optimailizációs javaslatot kalkulálni, hogy mekkora előremenő hőt állítsak be a hőszivatyúnak, egy erre alkalmas algoritmus alapján, amely a rendelkezésre álló adatokat dolgozza fel, ami jobb hatásfokot eredményezne. Ezt ki lehetne íratni az üresen hagyott részen a 10, 278 és maximum 390, 385, x, y helyre. 
 Az algoritmus dolgozhatna a belső és külső hőmérséklet és az 1-es és 2-es illetve a 3-as hőcserélőn mért adatokkal. A külső hőmérséklet lehetne állítható, mivel nem feltétlen lesz olyan adat vagy nem mindig kell. Az állítást a beállítások felületen lehetne elvégezni, hogy kalkulájon e a kültéri szenzorral vagy sem. 
+**Javítási ötlet**
+1. A hőszivattyú előremenő beállított hőmérséklete és a valós a 2. szenzor álltal a hőcserélőnél mért érték közt változó, de ~2fok körüli külömbség (veszteség) jenetkezik ezért a programon belül kell egy állítható paraméter a hőszivattyún beállított hőmérsékletének. Ezt is figyelembe kell vennie az algoritmusnak, mint referencia érték.
+2. Ki kell írni a képernyőre az utolsó gépházi adat frissitésének idejét. 421, 241 poziciótol ki lehetne írni, 16-os font mérettel. 
