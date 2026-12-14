@@ -25,6 +25,7 @@
 #define HO_TREND_MIN            5       /* szignifikans valtozas: 0,5 C / nap */
 #define HO_SUPPLY_MIN_C         25      /* javasolt elomeno tartomany, egesz C */
 #define HO_SUPPLY_MAX_C         45
+#define HO_SUPPLY_DEFAULT_C     35
 #define HO_HEATING_MIN          240     /* DS2 ez alatt nem fut a futes */
 #define HO_EVAL_HOUR            7       /* a napi kiertekeles ideje */
 #define HO_LOG_HOURS            48      /* orankenti naplo hossza */
@@ -135,6 +136,7 @@ typedef struct
 {
   int16_t target;
   uint8_t enabled;
+  uint8_t supply_setpoint_c;
 
   HoBucket bucket;
   bool clock_set;
@@ -228,9 +230,11 @@ static inline void ho_clear_learning(HeatingOptimizer *o)
 {
   int16_t target = o->target;
   uint8_t enabled = o->enabled;
+  uint8_t supply_setpoint_c = o->supply_setpoint_c;
   memset(o, 0, sizeof(*o));
   o->target = target;
   o->enabled = enabled;
+  o->supply_setpoint_c = supply_setpoint_c;
   o->level = HO_TEMP_INVALID;
   o->save_needed = true;
 }
@@ -240,7 +244,20 @@ static inline void ho_init(HeatingOptimizer *o)
   memset(o, 0, sizeof(*o));
   o->target = HO_TARGET_DEFAULT;
   o->enabled = 1U;
+  o->supply_setpoint_c = HO_SUPPLY_DEFAULT_C;
   o->level = HO_TEMP_INVALID;
+}
+
+static inline void ho_set_supply_setpoint(HeatingOptimizer *o, int16_t setpoint_c)
+{
+  if (setpoint_c < HO_SUPPLY_MIN_C) setpoint_c = HO_SUPPLY_MIN_C;
+  if (setpoint_c > HO_SUPPLY_MAX_C) setpoint_c = HO_SUPPLY_MAX_C;
+  if (o->supply_setpoint_c == (uint8_t)setpoint_c) return;
+  o->supply_setpoint_c = (uint8_t)setpoint_c;
+  o->hours_at_level = 0U;
+  o->reco_c = 0;
+  o->reason = HO_REASON_SETTLING;
+  o->save_needed = true;
 }
 
 static inline void ho_set_target(HeatingOptimizer *o, int16_t target)
@@ -491,7 +508,7 @@ static inline void ho_evaluate(HeatingOptimizer *o, uint32_t ymd)
   upper = (int16_t)(o->target + HO_COMFORT_BAND);
   error = (int16_t)(lng.mean - o->target);
   projected = (int16_t)(lng.mean + lng.drift_per_day);
-  current_c = ho_round_c(o->level);
+  current_c = o->supply_setpoint_c;
 
   if (error < -HO_HYSTERESIS && lng.drift_per_day < HO_TREND_MIN &&
       shrt.mean < o->target - HO_HYSTERESIS)
@@ -528,8 +545,8 @@ static inline void ho_evaluate(HeatingOptimizer *o, uint32_t ymd)
 
   if (direction < 0)
   {
-    /* Tanult hatar alatti szintre nem javaslunk csokkentest. */
-    while (step > 0U && ho_bin_failing(o, (int16_t)(current_c - step))) step--;
+    /* A tanult szintek DS2-meresek, nem a hoszivattyu beallitasai. */
+    while (step > 0U && ho_bin_failing(o, (int16_t)(ho_round_c(o->level) - step))) step--;
     if (step == 0U) { o->reason = HO_REASON_KNOWN_FAIL; return; }
   }
   next_c = (int16_t)(current_c + direction * (int16_t)step);
@@ -768,10 +785,11 @@ static inline const char *ho_reason_text(uint8_t reason)
 /* ---- Tartos tarolas (verziozott, CRC-vel vedett blob) ---- */
 
 #define HO_BLOB_MAGIC     0x484FU
-#define HO_BLOB_VERSION   1U
+#define HO_BLOB_VERSION   2U
 #define HO_BLOB_HEADER    8U
 #define HO_BLOB_ENTRY     11U
-#define HO_BLOB_FIXED     (2U + 1U + 2U + 2U + 2U + 2U + 1U + 4U + 1U + 1U + 1U + 4U + HO_BINS * 4U)
+#define HO_BLOB_FIXED_V1  (2U + 1U + 2U + 2U + 2U + 2U + 1U + 4U + 1U + 1U + 1U + 4U + HO_BINS * 4U)
+#define HO_BLOB_FIXED     (HO_BLOB_FIXED_V1 + 1U)
 #define HO_BLOB_MAX       (((HO_BLOB_HEADER + HO_BLOB_FIXED + HO_LOG_HOURS * HO_BLOB_ENTRY) + 1U) & ~1U)
 
 static inline uint16_t ho_crc16(const uint8_t *data, uint16_t length)
@@ -809,6 +827,7 @@ static inline uint16_t ho_serialize(const HeatingOptimizer *o, uint8_t *blob)
   *p++ = o->reason;
   *p++ = o->log_count;
   ho_put32(p, o->log_last_hour); p += 4;
+  *p++ = o->supply_setpoint_c;
   for (uint8_t i = 0U; i < HO_BINS; ++i)
   {
     ho_put16(p, o->bins[i].hours); p += 2;
@@ -841,15 +860,19 @@ static inline bool ho_deserialize(HeatingOptimizer *o, const uint8_t *blob, uint
 {
   const uint8_t *p;
   uint16_t payload;
+  uint16_t fixed;
   uint8_t count;
-  if (available < HO_BLOB_HEADER + HO_BLOB_FIXED || ho_get16(blob) != HO_BLOB_MAGIC ||
-      blob[2] != HO_BLOB_VERSION)
+  uint8_t version;
+  if (available < HO_BLOB_HEADER + HO_BLOB_FIXED_V1 || ho_get16(blob) != HO_BLOB_MAGIC ||
+      (blob[2] != 1U && blob[2] != HO_BLOB_VERSION))
   {
     ho_init(o);
     return false;
   }
+  version = blob[2];
+  fixed = version == 1U ? HO_BLOB_FIXED_V1 : HO_BLOB_FIXED;
   payload = ho_get16(blob + 4);
-  if (payload < HO_BLOB_FIXED || (uint32_t)payload + HO_BLOB_HEADER > available ||
+  if (payload < fixed || (uint32_t)payload + HO_BLOB_HEADER > available ||
       (uint32_t)payload + HO_BLOB_HEADER > HO_BLOB_MAX ||
       ho_crc16(blob + HO_BLOB_HEADER, payload) != ho_get16(blob + 6))
   {
@@ -870,9 +893,18 @@ static inline bool ho_deserialize(HeatingOptimizer *o, const uint8_t *blob, uint
   o->reason = *p++;
   count = *p++;
   o->log_last_hour = ho_get32(p); p += 4;
+  if (version == HO_BLOB_VERSION) o->supply_setpoint_c = *p++;
+  else
+  {
+    o->reco_c = 0;
+    o->hours_at_level = 0U;
+    o->reason = HO_REASON_SETTLING;
+    o->save_needed = true;
+  }
   if (o->target < HO_TARGET_MIN || o->target > HO_TARGET_MAX || o->enabled > 1U ||
+      o->supply_setpoint_c < HO_SUPPLY_MIN_C || o->supply_setpoint_c > HO_SUPPLY_MAX_C ||
       !ho_valid_level(o->level) || !ho_valid_level(o->pending_level) ||
-      count > HO_LOG_HOURS || payload < HO_BLOB_FIXED + (uint16_t)count * HO_BLOB_ENTRY ||
+      count > HO_LOG_HOURS || payload < fixed + (uint16_t)count * HO_BLOB_ENTRY ||
       (o->reco_c != 0 && (o->reco_c < HO_SUPPLY_MIN_C || o->reco_c > HO_SUPPLY_MAX_C)))
   {
     ho_init(o);

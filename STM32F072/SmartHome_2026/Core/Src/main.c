@@ -134,6 +134,7 @@ static void heating_publish(void)
   view.confidence = result.confidence;
   view.valid_hours = result.valid_hours;
   view.target = heating.target;
+  view.supply_setpoint_c = heating.supply_setpoint_c;
   view.reason = ho_reason_text(result.reason);
   AppUI_SetHeating(&view);
 }
@@ -640,6 +641,7 @@ int main(void)
           memset(TxData, 0, sizeof(TxData));
           if (is_machine)
           {
+            AppUI_RecordMachineReception();
             AppUI_SetMachine(machine.am_valid, machine.temperature, machine.humidity,
                              machine.voltage, machine.sensor_valid, machine.sensor_temperature);
 #ifndef DEBUG
@@ -821,6 +823,7 @@ int main(void)
         if (AppUI_TakeHeatingAction(&heating_action, &heating_value))
         {
           if (heating_action == APP_UI_HEATING_SET_TARGET) ho_set_target(&heating, heating_value);
+          else if (heating_action == APP_UI_HEATING_SET_SUPPLY) ho_set_supply_setpoint(&heating, heating_value);
           else if (heating_action == APP_UI_HEATING_SET_ENABLED) ho_set_enabled(&heating, heating_value != 0);
           else if (heating_action == APP_UI_HEATING_CLEAR) ho_clear_learning(&heating);
           heating_publish();

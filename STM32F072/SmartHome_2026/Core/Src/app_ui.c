@@ -37,6 +37,9 @@
 #define HOME_ENGINE_BATTERY_X   220U
 #define HOME_ENGINE_BATTERY_Y   240U
 #define HOME_MEASUREMENT_WIDTH  60U
+#define HOME_MACHINE_RECEIVED_X 421U
+#define HOME_MACHINE_RECEIVED_Y 241U
+#define HOME_MACHINE_RECEIVED_WIDTH 60U
 
 /* Hibauzenet: a 8,180 - 194,265 teruleten */
 #define ERROR_TEXT_X            10U
@@ -163,6 +166,7 @@ static const char error_touch_read[] = "TOUCH READ ERR";
 static const char error_am2320[] = "AM2320 ERROR";
 static const char error_ds18b20[] = "DS18B20 ERROR";
 static const char error_statistics[] = "STAT ERROR";
+static const char error_rtc[] = "RTC ERROR";
 static const char *const error_texts[APP_UI_ERROR_COUNT] =
 {
   [APP_UI_ERROR_NRF_INIT] = error_nrf_init,
@@ -173,7 +177,8 @@ static const char *const error_texts[APP_UI_ERROR_COUNT] =
   [APP_UI_ERROR_TOUCH_READ] = error_touch_read,
   [APP_UI_ERROR_AM2320] = error_am2320,
   [APP_UI_ERROR_DS18B20] = error_ds18b20,
-  [APP_UI_ERROR_STATISTICS] = error_statistics
+  [APP_UI_ERROR_STATISTICS] = error_statistics,
+  [APP_UI_ERROR_RTC] = error_rtc
 };
 _Static_assert(APP_UI_ERROR_COUNT * EPD_UC8179_TEXT_SIZE_8 <=
                ERROR_LARGE_LINES * EPD_UC8179_TEXT_SIZE_16,
@@ -209,6 +214,12 @@ static struct
   float pump_temperature[4];
 } measurements;
 static bool measurements_dirty;
+static bool machine_received_valid;
+static bool machine_received_dirty;
+static RTC_TimeTypeDef machine_received_time;
+static bool displayed_machine_received_valid;
+static uint8_t displayed_machine_received_hour;
+static uint8_t displayed_machine_received_minute;
 static bool pump_dirty;
 static bool statistics_dirty;
 static AppUI_StatisticsMode statistics_mode = STATISTICS_MODE;
@@ -275,7 +286,8 @@ static bool machine_control_valid;
 static bool machine_config_dirty;
 static bool machine_config_changed;
 static bool machine_control_failed;
-static AppUI_HeatingView heating_view = {true, false, 0U, 0U, 0U, 0U, HO_TARGET_DEFAULT, "ADATGYUJTES"};
+static AppUI_HeatingView heating_view = {true, false, 0U, 0U, 0U, 0U, HO_TARGET_DEFAULT,
+                                         HO_SUPPLY_DEFAULT_C, "ADATGYUJTES"};
 static bool heating_dirty;
 static bool heating_action_request;
 static uint8_t heating_action;
@@ -370,6 +382,15 @@ static void format_time_text(char *text, const RTC_TimeTypeDef *time)
   text[2] = ':';
   write_two_digits(&text[3], time->Minutes);
   text[5] = '\0';
+}
+
+static EPD_UC8179_Status draw_machine_received(void)
+{
+  char text[6] = "--:--";
+  if (machine_received_valid) format_time_text(text, &machine_received_time);
+  return EPD_UC8179_DrawTextField(epd_display, text, HOME_MACHINE_RECEIVED_X,
+                                  HOME_MACHINE_RECEIVED_Y, HOME_MACHINE_RECEIVED_WIDTH,
+                                  EPD_UC8179_TEXT_SIZE_16, EPD_UC8179_COLOR_BLACK);
 }
 
 static void format_numeric_date_text(char *text, const RTC_DateTypeDef *date)
@@ -518,7 +539,7 @@ static EPD_UC8179_Status draw_heating_fields(void)
   length = 0U; lines[0][0] = '\0';
   if (heating_view.enabled && heating_view.recommendation)
   {
-    text_append(lines[0], &length, "AJANLOTT ELOREMENO: ");
+    text_append(lines[0], &length, "HOSZIV. JAVASLAT: ");
     text_append_number(lines[0], &length, heating_view.recommended_c);
     text_append(lines[0], &length, "C");
   }
@@ -551,7 +572,7 @@ static EPD_UC8179_Status draw_heating_fields(void)
 }
 #endif
 
-static EPD_UC8179_Status draw_error_status(void)
+static EPD_UC8179_Status draw_error_status(bool clear_unused_rows)
 {
   uint8_t count = 0U;
   uint8_t line = 0U;
@@ -595,6 +616,8 @@ static EPD_UC8179_Status draw_error_status(void)
     }
   }
 
+  if (!clear_unused_rows) return EPD_UC8179_OK;
+
   /* A teljes hibaterulet frissuljon a torolt sorok utan is. */
   return EPD_UC8179_DrawTextField(epd_display, "",
                                   ERROR_TEXT_X,
@@ -626,7 +649,7 @@ static EPD_UC8179_Status refresh_error_status(void)
   {
     return status;
   }
-  status = draw_error_status();
+  status = draw_error_status(true);
   if (status != EPD_UC8179_OK)
   {
     return status;
@@ -685,7 +708,7 @@ static EPD_UC8179_Status refresh_clock_fields(const RTC_TimeTypeDef *time,
   {
     return status;
   }
-  status = draw_error_status();
+  status = draw_error_status(true);
   if (status != EPD_UC8179_OK)
   {
     return status;
@@ -720,6 +743,19 @@ static EPD_UC8179_Status update_clock_display(void)
     remember_displayed_rtc(&current_time, &current_date);
     measurements_dirty = false;
     error_dirty = false;
+  }
+  if (machine_received_dirty)
+  {
+    status = EPD_UC8179_BeginFrame(epd_display, EPD_UC8179_COLOR_WHITE);
+    if (status != EPD_UC8179_OK) return status;
+    status = draw_machine_received();
+    if (status != EPD_UC8179_OK) return status;
+    status = EPD_UC8179_RefreshPartial(epd_display);
+    if (status != EPD_UC8179_OK) return status;
+    machine_received_dirty = false;
+    displayed_machine_received_valid = machine_received_valid;
+    displayed_machine_received_hour = machine_received_time.Hours;
+    displayed_machine_received_minute = machine_received_time.Minutes;
   }
   if (pump_dirty)
   {
@@ -1030,7 +1066,7 @@ static EPD_UC8179_Status draw_first_page(void)
   {
     return status;
   }
-  status = draw_error_status();
+  status = draw_error_status(false);
   if (status != EPD_UC8179_OK)
   {
     return status;
@@ -1040,6 +1076,8 @@ static EPD_UC8179_Status draw_first_page(void)
   {
     return status;
   }
+  status = draw_machine_received();
+  if (status != EPD_UC8179_OK) return status;
   status = draw_floor_fields();
   if (status != EPD_UC8179_OK)
   {
@@ -1057,6 +1095,10 @@ static EPD_UC8179_Status draw_first_page(void)
   {
     remember_displayed_rtc(&current_time, &current_date);
     measurements_dirty = false;
+    machine_received_dirty = false;
+    displayed_machine_received_valid = machine_received_valid;
+    displayed_machine_received_hour = machine_received_time.Hours;
+    displayed_machine_received_minute = machine_received_time.Minutes;
     pump_dirty = false;
     floor_dirty = false;
 #ifndef DEBUG
@@ -1322,6 +1364,7 @@ static EPD_UC8179_Status draw_heating_page(void)
   RTC_TimeTypeDef time = {0};
   RTC_DateTypeDef date = {0};
   char target[8];
+  char supply[8];
   uint8_t length = 0U;
   const char *state = heating_clear_confirm ? "ERINTSD MEG: TORLES" :
                       "AJANLAT CSAK TAJEKOZTATO, NEM VEZEREL";
@@ -1332,6 +1375,10 @@ static EPD_UC8179_Status draw_heating_page(void)
     {"-", 360U, 120U, EPD_UC8179_TEXT_SIZE_24},
     {target, 420U, 120U, EPD_UC8179_TEXT_SIZE_24},
     {"+", 520U, 120U, EPD_UC8179_TEXT_SIZE_24},
+    {"HOSZIV. BEALL.", 70U, 170U, EPD_UC8179_TEXT_SIZE_24},
+    {"-", 360U, 170U, EPD_UC8179_TEXT_SIZE_24},
+    {supply, 420U, 170U, EPD_UC8179_TEXT_SIZE_24},
+    {"+", 520U, 170U, EPD_UC8179_TEXT_SIZE_24},
     {"OPTIMALIZALAS", 70U, 220U, EPD_UC8179_TEXT_SIZE_24},
     {heating_view.enabled ? "BE" : "KI", 420U, 220U, EPD_UC8179_TEXT_SIZE_24},
     {"TANULT ADAT", 70U, 300U, EPD_UC8179_TEXT_SIZE_24},
@@ -1342,6 +1389,9 @@ static EPD_UC8179_Status draw_heating_page(void)
   EPD_UC8179_Status status;
   text_append_target(target, &length, heating_view.target);
   text_append(target, &length, "C");
+  length = 0U;
+  text_append_number(supply, &length, heating_view.supply_setpoint_c);
+  text_append(supply, &length, "C");
   read_current_rtc(&time, &date);
   status = EPD_UC8179_SetSolidPageBackground(epd_display, EPD_UC8179_COLOR_WHITE);
   if (status != EPD_UC8179_OK) return status;
@@ -1379,6 +1429,19 @@ static EPD_UC8179_Status adjust_heating_config(const GT911_TouchPoint *point)
     heating_view.enabled = !heating_view.enabled;
     request_heating_action(APP_UI_HEATING_SET_ENABLED, heating_view.enabled ? 1 : 0);
     return draw_heating_page();
+  }
+  if (point->y >= 166U && point->y <= 199U)
+  {
+    int16_t supply = heating_view.supply_setpoint_c;
+    if (point->x >= 335U && point->x <= 400U) supply--;
+    else if (point->x >= 500U && point->x <= 600U) supply++;
+    if (supply >= HO_SUPPLY_MIN_C && supply <= HO_SUPPLY_MAX_C &&
+        supply != heating_view.supply_setpoint_c)
+    {
+      heating_view.supply_setpoint_c = (uint8_t)supply;
+      request_heating_action(APP_UI_HEATING_SET_SUPPLY, supply);
+      return draw_heating_page();
+    }
   }
   if (point->y >= 100U && point->y <= 165U)
   {
@@ -1889,6 +1952,9 @@ EPD_UC8179_Status AppUI_Init(EPD_UC8179 *display, RTC_HandleTypeDef *rtc)
   epd_display = display;
   ui_rtc = rtc;
   current_page = APP_PAGE_HOME;
+  machine_received_valid = false;
+  machine_received_dirty = false;
+  displayed_machine_received_valid = false;
   touch_contact_active = false;
   settings_dirty_fields = 0U;
   return draw_first_page();
@@ -1952,7 +2018,8 @@ void AppUI_SetHeating(const AppUI_HeatingView *view)
   if (view->enabled == heating_view.enabled && view->recommendation == heating_view.recommendation &&
       view->recommended_c == heating_view.recommended_c && view->current_c == heating_view.current_c &&
       view->confidence == heating_view.confidence && view->valid_hours == heating_view.valid_hours &&
-      view->target == heating_view.target && view->reason == heating_view.reason)
+      view->target == heating_view.target && view->supply_setpoint_c == heating_view.supply_setpoint_c &&
+      view->reason == heating_view.reason)
     return;
   heating_view = *view;
   heating_dirty = true;
@@ -2000,6 +2067,30 @@ void AppUI_SetMachine(bool am_valid, float temperature, float humidity, float vo
   }
   measurements_dirty = true;
   pump_dirty = true;
+}
+
+void AppUI_RecordMachineReception(void)
+{
+  RTC_TimeTypeDef time = {0};
+  RTC_DateTypeDef date = {0};
+  if (HAL_RTC_GetTime(ui_rtc, &time, RTC_FORMAT_BIN) != HAL_OK ||
+      HAL_RTC_GetDate(ui_rtc, &date, RTC_FORMAT_BIN) != HAL_OK ||
+      !ui_is_valid_rtc_calendar(&time, &date))
+  {
+    AppUI_SetPeripheralError(APP_UI_ERROR_RTC, true);
+    return;
+  }
+  AppUI_SetPeripheralError(APP_UI_ERROR_RTC, false);
+
+  if (!machine_received_valid || time.Hours != machine_received_time.Hours ||
+      time.Minutes != machine_received_time.Minutes)
+  {
+    machine_received_time = time;
+    machine_received_valid = true;
+    machine_received_dirty = !displayed_machine_received_valid ||
+                             time.Hours != displayed_machine_received_hour ||
+                             time.Minutes != displayed_machine_received_minute;
+  }
 }
 
 EPD_UC8179_Status AppUI_SetFloor(uint8_t index, bool valid, float temperature)

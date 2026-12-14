@@ -27,6 +27,7 @@ typedef enum
   APP_UI_ERROR_AM2320,
   APP_UI_ERROR_DS18B20,
   APP_UI_ERROR_STATISTICS,
+  APP_UI_ERROR_RTC,
   APP_UI_ERROR_COUNT
 } AppUI_PeripheralError;
 
@@ -36,6 +37,7 @@ void AppUI_SetIndoor(bool valid, float temperature, float humidity);
 void AppUI_SetOutdoor(bool valid, float temperature, float humidity, float voltage);
 void AppUI_SetMachine(bool am_valid, float temperature, float humidity, float voltage,
                       const bool sensor_valid[4], const float sensor_temperature[4]);
+void AppUI_RecordMachineReception(void);
 void AppUI_StatisticsChanged(void);
 void AppUI_SetStatisticsSources(const StatisticsHxDay *hx, const Statistics_Day *machine);
 AppUI_StatisticsMode AppUI_GetStatisticsMode(void);
@@ -48,6 +50,7 @@ void AppUI_SetMachineControlResult(bool valid, uint8_t interval, uint8_t sensors
 #define APP_UI_HEATING_SET_TARGET  1U
 #define APP_UI_HEATING_SET_ENABLED 2U
 #define APP_UI_HEATING_CLEAR       3U
+#define APP_UI_HEATING_SET_SUPPLY  4U
 
 typedef struct
 {
@@ -58,6 +61,7 @@ typedef struct
   uint8_t confidence;
   uint16_t valid_hours;
   int16_t target;
+  uint8_t supply_setpoint_c;
   const char *reason;
 } AppUI_HeatingView;
 

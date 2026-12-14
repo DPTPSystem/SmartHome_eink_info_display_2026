@@ -16,6 +16,7 @@ static unsigned full_refreshes;
 static uint32_t tick;
 static bool capture_ui_text;
 static char captured_heating[4][64];
+static char captured_supply[64];
 static char captured_settings_time[64];
 static bool captured_clear_confirmation;
 static bool first_data_row;
@@ -31,14 +32,20 @@ static const uint8_t *home_background;
 static bool clear_row_ok, full_graph_ok;
 static RTC_TimeTypeDef now_time;
 static RTC_DateTypeDef now_date;
+static HAL_StatusTypeDef time_status = HAL_OK, date_status = HAL_OK;
+static unsigned rtc_read_order;
+static char captured_reception[16];
+static bool reception_window_overlap;
+static uint8_t reception_window[9];
+static bool captured_rtc_error;
 
 const Statistics_Day *Statistics_GetDays(void) { return statistics_demo; }
 void Error_Handler(void) { test_result = -1; for (;;) {} }
 uint32_t HAL_GetTick(void) { return tick; }
 HAL_StatusTypeDef HAL_RTC_GetTime(RTC_HandleTypeDef *rtc, RTC_TimeTypeDef *time, uint32_t format)
-{ (void)rtc; (void)format; *time = now_time; return HAL_OK; }
+{ (void)rtc; (void)format; rtc_read_order = rtc_read_order * 10U + 1U; *time = now_time; return time_status; }
 HAL_StatusTypeDef HAL_RTC_GetDate(RTC_HandleTypeDef *rtc, RTC_DateTypeDef *date, uint32_t format)
-{ (void)rtc; (void)format; *date = now_date; return HAL_OK; }
+{ (void)rtc; (void)format; rtc_read_order = rtc_read_order * 10U + 2U; *date = now_date; return date_status; }
 HAL_StatusTypeDef HAL_RTC_SetTime(RTC_HandleTypeDef *rtc, RTC_TimeTypeDef *time, uint32_t format)
 { (void)rtc; (void)format; now_time = *time; return HAL_OK; }
 HAL_StatusTypeDef HAL_RTC_SetDate(RTC_HandleTypeDef *rtc, RTC_DateTypeDef *date, uint32_t format)
@@ -86,8 +93,15 @@ static bool write_port(void *context, bool data, const uint8_t *bytes, uint16_t 
           strcpy(captured_heating[(item->y - 282U) / 24U], item->text);
         if (item->x == 205U && item->y == 130U)
           strcpy(captured_settings_time, item->text);
+        if (item->x == 420U && item->y == 170U)
+          strcpy(captured_supply, item->text);
+        if (item->x == 421U && item->y == 241U &&
+            item->field_width == 60U && item->size == EPD_UC8179_TEXT_SIZE_16)
+          strcpy(captured_reception, item->text);
         if (strcmp(item->text, "ERINTSD MEG: TORLES") == 0)
           captured_clear_confirmation = true;
+        if (strcmp(item->text, "RTC ERROR") == 0)
+          captured_rtc_error = true;
       }
     }
     if (command == 0x13U) { all_refreshes++; first_data_row = true; }
@@ -112,13 +126,18 @@ static bool write_port(void *context, bool data, const uint8_t *bytes, uint16_t 
   }
   else if (command == 0x90U && length == 9U)
   {
+    uint16_t x0 = (uint16_t)(((uint16_t)bytes[0] << 8U) | bytes[1]);
+    uint16_t x1 = (uint16_t)(((uint16_t)bytes[2] << 8U) | bytes[3]);
+    uint16_t y0 = (uint16_t)(((uint16_t)bytes[4] << 8U) | bytes[5]);
+    uint16_t y1 = (uint16_t)(((uint16_t)bytes[6] << 8U) | bytes[7]);
     memcpy(last_window, bytes, sizeof(last_window));
+    if (x0 <= 487U && x1 >= 416U && y0 <= 256U && y1 >= 241U)
+    {
+      reception_window_overlap = true;
+      memcpy(reception_window, bytes, sizeof(reception_window));
+    }
     if (check_home_windows)
     {
-      uint16_t x0 = (uint16_t)(((uint16_t)bytes[0] << 8U) | bytes[1]);
-      uint16_t x1 = (uint16_t)(((uint16_t)bytes[2] << 8U) | bytes[3]);
-      uint16_t y0 = (uint16_t)(((uint16_t)bytes[4] << 8U) | bytes[5]);
-      uint16_t y1 = (uint16_t)(((uint16_t)bytes[6] << 8U) | bytes[7]);
       home_windows++;
       if (x0 < STAT_GRAPH_X + STAT_GRAPH_WIDTH && x1 >= STAT_GRAPH_X &&
           y0 < STAT_GRAPH_Y + STAT_GRAPH_HEIGHT && y1 >= STAT_GRAPH_Y)
@@ -303,15 +322,29 @@ static void run_ui_tests(void)
   {
     uint8_t action;
     int16_t value;
+    capture_ui_text = true;
     CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
     points[0].x = 390U; points[0].y = 410U;
     CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+    CHECK(strcmp(captured_supply, "35C") == 0);
     CHECK(!AppUI_TakeHeatingAction(&action, &value));
     CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
     points[0].x = 550U; points[0].y = 130U;
     CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
     CHECK(AppUI_TakeHeatingAction(&action, &value));
     CHECK(action == APP_UI_HEATING_SET_TARGET && value == 225);
+    CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+    points[0].x = 550U; points[0].y = 180U;
+    CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+    CHECK(AppUI_TakeHeatingAction(&action, &value));
+    CHECK(action == APP_UI_HEATING_SET_SUPPLY && value == 36);
+    CHECK(strcmp(captured_supply, "36C") == 0);
+    CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+    points[0].x = 370U;
+    CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+    CHECK(AppUI_TakeHeatingAction(&action, &value));
+    CHECK(action == APP_UI_HEATING_SET_SUPPLY && value == 35);
+    CHECK(strcmp(captured_supply, "35C") == 0);
     CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
     points[0].x = 300U; points[0].y = 230U;
     CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
@@ -328,6 +361,7 @@ static void run_ui_tests(void)
     CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
     points[0].x = 770U; points[0].y = 450U;
     CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+    capture_ui_text = false;
   }  AppUI_StatisticsMode initial = AppUI_GetStatisticsMode();
   AppUI_StatisticsMode next = initial == APP_UI_STATISTICS_OFF ? APP_UI_STATISTICS_DEMO :
                               initial == APP_UI_STATISTICS_DEMO ? APP_UI_STATISTICS_LIVE :
@@ -476,14 +510,14 @@ static void run_full_refresh_tests(void)
 {
   static RTC_HandleTypeDef rtc;
   GT911_TouchPoint points[GT911_MAX_TOUCHES] = {{0}};
-  AppUI_HeatingView view = {true, true, 32U, 31U, 2U, 120U, 230, "BELSO HIDEG, EMELES"};
+  AppUI_HeatingView view = {true, true, 32U, 31U, 2U, 120U, 230, 35U, "BELSO HIDEG, EMELES"};
   unsigned before;
 
   tick = 0xFFFFF000U;
   capture_ui_text = true;
   AppUI_SetHeating(&view);
   CHECK(AppUI_Init(&display, &rtc) == EPD_UC8179_OK);
-  CHECK(strcmp(captured_heating[0], "AJANLOTT ELOREMENO: 32C") == 0);
+  CHECK(strcmp(captured_heating[0], "HOSZIV. JAVASLAT: 32C") == 0);
   CHECK(strcmp(captured_heating[1], "ELORE BECS:31C BELSO CEL:23.0C") == 0);
   CHECK(strcmp(captured_heating[3], "ADATSZINT 2/3 ERV. ORA 120") == 0);
 
@@ -537,6 +571,92 @@ static void run_full_refresh_tests(void)
   before = full_refreshes;
   CHECK(AppUI_Update() == EPD_UC8179_OK && full_refreshes == before + 1U);
   CHECK(strcmp(captured_settings_time, "11:32") == 0);
+  capture_ui_text = false;
+}
+
+static void run_reception_tests(void)
+{
+  static RTC_HandleTypeDef rtc;
+  const bool valid[4] = {true, true, true, true};
+  const float temperatures[4] = {21.0f, 20.0f, 19.0f, 18.0f};
+  GT911_TouchPoint points[GT911_MAX_TOUCHES] = {{0}};
+  unsigned before;
+
+  tick = 0U;
+  now_time.Hours = 12U; now_time.Minutes = 34U;
+  now_date.Year = 26U; now_date.Month = 12U; now_date.Date = 10U;
+  now_date.WeekDay = RTC_WEEKDAY_THURSDAY;
+  capture_ui_text = true;
+  CHECK(AppUI_Init(&display, &rtc) == EPD_UC8179_OK);
+  CHECK(strcmp(captured_reception, "--:--") == 0);
+
+  rtc_read_order = 0U;
+  time_status = HAL_ERROR;
+  AppUI_RecordMachineReception();
+  CHECK(rtc_read_order == 1U);
+  time_status = HAL_OK; date_status = HAL_ERROR;
+  rtc_read_order = 0U;
+  AppUI_RecordMachineReception();
+  CHECK(rtc_read_order == 12U);
+  date_status = HAL_OK;
+  now_date.Month = 0U;
+  AppUI_RecordMachineReception();
+  now_date.Month = 12U;
+  before = all_refreshes;
+  captured_rtc_error = false;
+  CHECK(AppUI_Update() == EPD_UC8179_OK && all_refreshes == before + 1U);
+  CHECK(captured_rtc_error && strcmp(captured_reception, "--:--") == 0);
+
+  rtc_read_order = 0U;
+  AppUI_RecordMachineReception();
+  CHECK(rtc_read_order == 12U);
+  before = all_refreshes;
+  reception_window_overlap = false;
+  CHECK(AppUI_Update() == EPD_UC8179_OK && all_refreshes == before + 2U);
+  CHECK(reception_window_overlap && strcmp(captured_reception, "12:34") == 0);
+  CHECK(reception_window[0] == 1U && reception_window[1] == 160U &&
+        reception_window[2] == 1U && reception_window[3] == 231U &&
+        reception_window[4] == 0U && reception_window[5] == 241U &&
+        reception_window[6] == 1U && reception_window[7] == 0U);
+  before = all_refreshes;
+  AppUI_RecordMachineReception();
+  CHECK(AppUI_Update() == EPD_UC8179_OK && all_refreshes == before);
+  now_time.Minutes = 35U;
+  AppUI_RecordMachineReception();
+  now_time.Minutes = 34U;
+  AppUI_RecordMachineReception();
+  CHECK(AppUI_Update() == EPD_UC8179_OK && all_refreshes == before);
+
+  AppUI_SetMachine(true, 23.0f, 40.0f, 3.6f, valid, temperatures);
+  reception_window_overlap = false;
+  CHECK(AppUI_Update() == EPD_UC8179_OK && !reception_window_overlap);
+  now_time.Minutes = 35U;
+  reception_window_overlap = false;
+  CHECK(AppUI_Update() == EPD_UC8179_OK && !reception_window_overlap);
+
+  date_status = HAL_ERROR;
+  AppUI_RecordMachineReception();
+  date_status = HAL_OK;
+  tick += 3600000U;
+  CHECK(AppUI_Update() == EPD_UC8179_OK);
+  CHECK(strcmp(captured_reception, "12:34") == 0);
+
+  points[0].x = 750U; points[0].y = 420U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  AppUI_RecordMachineReception();
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 770U; points[0].y = 450U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(strcmp(captured_reception, "12:35") == 0);
+  before = all_refreshes;
+  CHECK(AppUI_Update() == EPD_UC8179_OK && all_refreshes == before);
+  AppUI_SetPeripheralError(APP_UI_ERROR_NRF_INIT, true);
+  AppUI_SetPeripheralError(APP_UI_ERROR_NRF_TX, true);
+  AppUI_SetPeripheralError(APP_UI_ERROR_NRF_RX, true);
+  AppUI_SetPeripheralError(APP_UI_ERROR_NRF_LISTEN, true);
+  tick += 3600000U;
+  CHECK(AppUI_Update() == EPD_UC8179_OK);
+  CHECK(strcmp(captured_reception, "12:35") == 0);
   capture_ui_text = false;
 }
 
@@ -674,6 +794,8 @@ static void run_tests(void)
   run_floor_position_tests();
   if (test_result != 0) return;
   run_full_refresh_tests();
+  if (test_result != 0) return;
+  run_reception_tests();
   if (test_result != 0) return;
   test_result = 1;
 }

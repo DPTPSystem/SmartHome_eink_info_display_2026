@@ -24,6 +24,7 @@ static HoTime now_time(void)
 static void reset(void)
 {
   ho_init(&opt);
+  ho_set_supply_setpoint(&opt, 32);
   clock_min = 0U;
 }
 
@@ -60,6 +61,29 @@ static void poll_now(void)
 
 static void run_tests(void)
 {
+  ho_init(&opt);
+  CHECK(opt.supply_setpoint_c == 35U);
+
+  /* A javaslat a beallitason alapul, a DS2 tovabbra is kulon mert szint. */
+  reset();
+  ho_set_supply_setpoint(&opt, 35);
+  run(5U * 24U + 8U, 330, 205, 0);
+  ho_result(&opt, &result);
+  CHECK(result.current_supply_c == 33 && result.recommended_supply_c == 36);
+  ho_set_supply_setpoint(&opt, 36);
+  CHECK(opt.reco_c == 0 && opt.hours_at_level == 0U && opt.reason == HO_REASON_SETTLING);
+  run(24U, 330, 205, 0);
+  CHECK(opt.reco_c == 0 && opt.reason == HO_REASON_SETTLING);
+
+  /* A tanult sikertelen szintek tovabbra is a DS2-hoz tartoznak. */
+  reset();
+  ho_set_supply_setpoint(&opt, 35);
+  run(5U * 24U + 8U, 330, 240, 0);
+  opt.bins[32 - HO_SUPPLY_MIN_C].hours = 30U;
+  opt.bins[32 - HO_SUPPLY_MIN_C].cold = 25U;
+  ho_evaluate(&opt, 260107UL);
+  CHECK(opt.reco_c == 0 && opt.reason == HO_REASON_KNOWN_FAIL);
+
   /* T01: stabil, komfortsavban: nincs javaslat. T06: normal hocserelo. */
   reset();
   run(5U * 24U + 8U, 320, 220, 0);
@@ -223,15 +247,19 @@ static void run_tests(void)
 
   /* T15: hatarertekek. */
   reset();
+  ho_set_supply_setpoint(&opt, 45);
   run(5U * 24U + 8U, 450, 205, 0);
   CHECK(opt.reco_c == 0 && opt.reason == HO_REASON_LIMIT);
   reset();
+  ho_set_supply_setpoint(&opt, 25);
   run(5U * 24U + 8U, 250, 240, 0);
   CHECK(opt.reco_c == 0 && opt.reason == HO_REASON_LIMIT);
   reset();
+  ho_set_supply_setpoint(&opt, 26);
   run(10U * 24U + 8U, 260, 240, 0);
   CHECK(opt.reco_c == HO_SUPPLY_MIN_C);
   reset();
+  ho_set_supply_setpoint(&opt, 44);
   run(10U * 24U + 8U, 440, 205, 0);
   CHECK(opt.reco_c == HO_SUPPLY_MAX_C);
 
@@ -249,6 +277,10 @@ static void run_tests(void)
   CHECK(opt.target == HO_TARGET_MIN);
   ho_set_target(&opt, 223);
   CHECK(opt.target == 225);
+  ho_set_supply_setpoint(&opt, 100);
+  CHECK(opt.supply_setpoint_c == HO_SUPPLY_MAX_C);
+  ho_set_supply_setpoint(&opt, 0);
+  CHECK(opt.supply_setpoint_c == HO_SUPPLY_MIN_C);
 
   test_result = 1;
 }
@@ -259,17 +291,36 @@ static void run_storage_tests(void)
   /* T13: ujrainditas utan a tanult adat megmarad. */
   reset();
   ho_set_target(&opt, 215);
+  ho_set_supply_setpoint(&opt, 35);
   run(5U * 24U + 8U, 320, 205, 0);
-  CHECK(opt.reco_c == 33);
+  CHECK(opt.reco_c == 36);
   length = ho_serialize(&opt, blob);
   CHECK(length <= HO_BLOB_MAX && (length & 1U) == 0U);
   CHECK(ho_deserialize(&reloaded, blob, length));
   CHECK(reloaded.target == 215 && reloaded.total_valid_hours == opt.total_valid_hours);
+  CHECK(reloaded.supply_setpoint_c == 35U);
   CHECK(reloaded.level == opt.level && reloaded.log_count == opt.log_count);
-  CHECK(reloaded.reco_c == 33 && reloaded.last_eval_ymd == opt.last_eval_ymd);
+  CHECK(reloaded.reco_c == 36 && reloaded.last_eval_ymd == opt.last_eval_ymd);
   CHECK(memcmp(reloaded.bins, opt.bins, sizeof(opt.bins)) == 0);
   CHECK(ho_log_get(&reloaded, 0U)->indoor == ho_log_get(&opt, 0U)->indoor);
   CHECK(ho_log_get(&reloaded, 5U)->ds[1] == ho_log_get(&opt, 5U)->ds[1]);
+  /* A regi blobbol a tanult adatok megmaradnak, a regi javaslat ervenytelen. */
+  {
+    uint16_t offset = HO_BLOB_HEADER + HO_BLOB_FIXED_V1 - HO_BINS * 4U;
+    uint16_t old_length = (uint16_t)((HO_BLOB_HEADER + HO_BLOB_FIXED_V1 +
+                                      opt.log_count * HO_BLOB_ENTRY + 1U) & ~1U);
+    memmove(blob + offset, blob + offset + 1U, length - offset - 1U);
+    blob[2] = 1U;
+    ho_put16(blob + 4, (uint16_t)(old_length - HO_BLOB_HEADER));
+    ho_put16(blob + 6, ho_crc16(blob + HO_BLOB_HEADER, (uint16_t)(old_length - HO_BLOB_HEADER)));
+    CHECK(ho_deserialize(&opt, blob, old_length));
+    CHECK(opt.supply_setpoint_c == 35U && opt.reco_c == 0 &&
+          opt.hours_at_level == 0U && opt.save_needed);
+    CHECK(opt.target == reloaded.target && opt.total_valid_hours == reloaded.total_valid_hours);
+    CHECK(memcmp(opt.bins, reloaded.bins, sizeof(opt.bins)) == 0);
+    CHECK(opt.log_count == reloaded.log_count &&
+          ho_log_get(&opt, 5U)->ds[1] == ho_log_get(&reloaded, 5U)->ds[1]);
+  }
   /* Ujrainditas utan az idokiesesi hezag ervenytelen oraval toltodik. */
   opt = reloaded;
   clock_min += 3U * 60U;
@@ -286,7 +337,11 @@ static void run_storage_tests(void)
   CHECK(!ho_deserialize(&opt, blob, length));
   CHECK(opt.target == HO_TARGET_DEFAULT && opt.log_count == 0U && opt.total_valid_hours == 0U);
   length = ho_serialize(&reloaded, blob);
-  blob[2] = 2U;
+  blob[2] = 3U;
+  CHECK(!ho_deserialize(&opt, blob, length));
+  length = ho_serialize(&reloaded, blob);
+  blob[HO_BLOB_HEADER + HO_BLOB_FIXED_V1 - HO_BINS * 4U] = 99U;
+  ho_put16(blob + 6, ho_crc16(blob + HO_BLOB_HEADER, (uint16_t)(length - HO_BLOB_HEADER)));
   CHECK(!ho_deserialize(&opt, blob, length));
   memset(blob, 0xFF, sizeof(blob));
   CHECK(!ho_deserialize(&opt, blob, HO_BLOB_MAX));
@@ -295,9 +350,11 @@ static void run_storage_tests(void)
   /* Tanulas torlese megtartja a beallitasokat. */
   reset();
   ho_set_target(&opt, 230);
+  ho_set_supply_setpoint(&opt, 37);
   run(24U, 320, 220, 0);
   ho_clear_learning(&opt);
-  CHECK(opt.target == 230 && opt.total_valid_hours == 0U && opt.log_count == 0U);
+  CHECK(opt.target == 230 && opt.supply_setpoint_c == 37U &&
+        opt.total_valid_hours == 0U && opt.log_count == 0U);
   test_result = 1;
 }
 
