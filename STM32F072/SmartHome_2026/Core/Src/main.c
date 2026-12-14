@@ -48,6 +48,7 @@
 #ifndef DEBUG
 #include "history_client.h"
 #include "machine_stats.h"
+#include "heating_optimizer.h"
 #endif
 #include <string.h>
 #include "app_ui.h"
@@ -95,6 +96,52 @@ static uint32_t statistics_last_retry;
 #ifndef DEBUG
 static HistoryClient history_client;
 static MachineStats machine_stats;
+static HeatingOptimizer heating;
+static uint8_t heating_blob[HO_BLOB_MAX];
+
+static bool heating_now(HoTime *t)
+{
+  RTC_TimeTypeDef time = {0};
+  RTC_DateTypeDef date = {0};
+  if (HAL_RTC_GetTime(&hrtc, &time, RTC_FORMAT_BIN) != HAL_OK ||
+      HAL_RTC_GetDate(&hrtc, &date, RTC_FORMAT_BIN) != HAL_OK)
+    return false;
+  t->year = date.Year;
+  t->month = date.Month;
+  t->day = date.Date;
+  t->hour = time.Hours;
+  t->minute = time.Minutes;
+  return true;
+}
+
+static void heating_save(void)
+{
+  uint16_t length = ho_serialize(&heating, heating_blob);
+  heating.save_needed = false;
+  if (FlashErasePage(FLASH_HEATING_ADDR) == HAL_OK)
+    (void)FlashWriteBlock(FLASH_HEATING_ADDR, heating_blob, length);
+}
+
+static void heating_publish(void)
+{
+  HeatingOptimizerResult result;
+  AppUI_HeatingView view;
+  ho_result(&heating, &result);
+  view.enabled = heating.enabled != 0U;
+  view.recommendation = result.recommendation_available;
+  view.recommended_c = (uint8_t)result.recommended_supply_c;
+  view.current_c = (uint8_t)result.current_supply_c;
+  view.confidence = result.confidence;
+  view.valid_hours = result.valid_hours;
+  view.target = heating.target;
+  view.reason = ho_reason_text(result.reason);
+  AppUI_SetHeating(&view);
+}
+
+static int16_t heating_tenths(float value)
+{
+  return (int16_t)(value * 10.0f + (value >= 0.0f ? 0.5f : -0.5f));
+}
 #endif
 
 /* nRF24L01 kulso allomas */
@@ -514,6 +561,8 @@ int main(void)
   hc_init(&history_client);
   machine_stats_init(&machine_stats);
   AppUI_SetStatisticsSources(history_client.days, machine_stats.days);
+  (void)ho_deserialize(&heating, (const uint8_t *)FLASH_HEATING_ADDR, FLASH_PAGE_SIZE);
+  heating_publish();
 #endif
 
   /* USER CODE END 2 */
@@ -603,6 +652,23 @@ int main(void)
                   machine_stats_record(&machine_stats, machine_date.Year, machine_date.Month,
                                        machine_date.Date, machine.temperature, machine.humidity))
                 AppUI_StatisticsChanged();
+            }
+            {
+              HoTime heating_time;
+              HoSample heating_sample;
+              for (uint8_t i = 0U; i < 4U; ++i)
+              {
+                heating_sample.ds_valid[i] = machine.sensor_valid[i];
+                heating_sample.ds[i] = machine.sensor_valid[i] ?
+                                       heating_tenths(machine.sensor_temperature[i]) : 0;
+              }
+              heating_sample.indoor_valid = indoor_valid;
+              heating_sample.indoor = indoor_valid ? heating_tenths(Temperature) : 0;
+              if (heating_now(&heating_time))
+              {
+                ho_add_sample(&heating, &heating_time, &heating_sample);
+                heating_publish();
+              }
             }
 #endif
             machine_packet_ack(TxData, machine.sequence);
@@ -747,6 +813,29 @@ int main(void)
         }
         if (!nrf_ready) last_nrf_retry = HAL_GetTick();
         machine_command_sent = HAL_GetTick();
+      }
+      {
+        uint8_t heating_action;
+        int16_t heating_value;
+        static uint32_t heating_poll = 0U;
+        if (AppUI_TakeHeatingAction(&heating_action, &heating_value))
+        {
+          if (heating_action == APP_UI_HEATING_SET_TARGET) ho_set_target(&heating, heating_value);
+          else if (heating_action == APP_UI_HEATING_SET_ENABLED) ho_set_enabled(&heating, heating_value != 0);
+          else if (heating_action == APP_UI_HEATING_CLEAR) ho_clear_learning(&heating);
+          heating_publish();
+        }
+        if ((HAL_GetTick() - heating_poll) >= 60000U)
+        {
+          HoTime heating_time;
+          heating_poll = HAL_GetTick();
+          if (heating_now(&heating_time))
+          {
+            ho_poll(&heating, &heating_time);
+            heating_publish();
+          }
+        }
+        if (heating.save_needed) heating_save();
       }
       {
         static uint32_t history_poll = 0U;

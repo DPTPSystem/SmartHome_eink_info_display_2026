@@ -136,7 +136,7 @@ def main():
                          begin=inversion_address, end=inversion_address)
         machine.reg_write(UC_ARM_REG_SP, 0x2000FFF8)
         machine.emu_start(symbols["main"] | 1, symbols["test_done"] & ~1,
-                          count=500_000_000)
+                          count=3_000_000_000)
         result = struct.unpack("<i", machine.mem_read(symbols["test_result"], 4))[0]
         if result != 1 or len(preview) != 218 or len(detail_preview) != 480:
             raise SystemExit(f"Graph test failed at C line {result}; rows: {len(preview)}, {len(detail_preview)}")

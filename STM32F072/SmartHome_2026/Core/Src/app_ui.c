@@ -5,6 +5,11 @@
 #include "statistics_graph.h"
 #include "statistics_demo.h"
 #include "machine_control.h"
+#ifndef DEBUG
+#include "heating_optimizer.h"
+#endif
+
+#define FULL_REFRESH_INTERVAL_MS 3600000U
 
 /* Kezdolap: ora es datum */
 #define HOME_TIME_X             40U
@@ -216,6 +221,7 @@ static struct
   float temperature;
 } floor_measurements[APP_UI_FLOOR_SENSOR_MAX];
 static bool floor_dirty;
+static uint32_t last_full_refresh;
 static const uint16_t floor_x[] =
 {
   HOME_FLOOR_1_X, HOME_FLOOR_2_X, HOME_FLOOR_3_X,
@@ -231,6 +237,7 @@ typedef enum
   APP_PAGE_CONFIG,
 #ifndef DEBUG
   APP_PAGE_MACHINE_CONFIG,
+  APP_PAGE_HEATING_CONFIG,
 #endif
 } AppPage;
 
@@ -268,6 +275,12 @@ static bool machine_control_valid;
 static bool machine_config_dirty;
 static bool machine_config_changed;
 static bool machine_control_failed;
+static AppUI_HeatingView heating_view = {true, false, 0U, 0U, 0U, 0U, HO_TARGET_DEFAULT, "ADATGYUJTES"};
+static bool heating_dirty;
+static bool heating_action_request;
+static uint8_t heating_action;
+static int16_t heating_action_value;
+static bool heating_clear_confirm;
 #endif
 static StatisticsView statistics_view = STAT_VIEW_OUTDOOR;
 static const StatisticsHxDay *statistics_hx;
@@ -474,6 +487,69 @@ static EPD_UC8179_Status draw_floor_fields(void)
   }
   return EPD_UC8179_OK;
 }
+
+#ifndef DEBUG
+static void text_append(char *buffer, uint8_t *length, const char *text)
+{
+  while (*text != '\0' && *length < 31U) buffer[(*length)++] = *text++;
+  buffer[*length] = '\0';
+}
+
+static void text_append_number(char *buffer, uint8_t *length, uint16_t value)
+{
+  char digits[5];
+  uint8_t count = 0U;
+  do { digits[count++] = (char)('0' + value % 10U); value /= 10U; } while (value != 0U && count < 5U);
+  while (count != 0U && *length < 31U) buffer[(*length)++] = digits[--count];
+  buffer[*length] = '\0';
+}
+
+static void text_append_target(char *buffer, uint8_t *length, int16_t tenths)
+{
+  text_append_number(buffer, length, (uint16_t)(tenths / 10));
+  text_append(buffer, length, (tenths % 10) != 0 ? ".5" : ".0");
+}
+
+static EPD_UC8179_Status draw_heating_fields(void)
+{
+  char lines[4][32];
+  uint8_t length;
+  static const uint16_t line_y[4] = {282U, 306U, 330U, 354U};
+  length = 0U; lines[0][0] = '\0';
+  if (heating_view.enabled && heating_view.recommendation)
+  {
+    text_append(lines[0], &length, "AJANLOTT ELOREMENO: ");
+    text_append_number(lines[0], &length, heating_view.recommended_c);
+    text_append(lines[0], &length, "C");
+  }
+  else text_append(lines[0], &length, heating_view.enabled ? "FUTES OPTIMALIZALAS" : "FUTES OPT.: KI");
+  length = 0U; lines[1][0] = '\0';
+  text_append(lines[1], &length, "ELORE BECS:");
+  if (heating_view.current_c != 0U)
+  {
+    text_append_number(lines[1], &length, heating_view.current_c);
+    text_append(lines[1], &length, "C");
+  }
+  else text_append(lines[1], &length, "--");
+  text_append(lines[1], &length, " BELSO CEL:");
+  text_append_target(lines[1], &length, heating_view.target);
+  text_append(lines[1], &length, "C");
+  length = 0U; lines[2][0] = '\0';
+  text_append(lines[2], &length, heating_view.reason);
+  length = 0U; lines[3][0] = '\0';
+  text_append(lines[3], &length, "ADATSZINT ");
+  text_append_number(lines[3], &length, heating_view.confidence);
+  text_append(lines[3], &length, "/3 ERV. ORA ");
+  text_append_number(lines[3], &length, heating_view.valid_hours);
+  for (uint8_t i = 0U; i < 4U; ++i)
+  {
+    EPD_UC8179_Status status = EPD_UC8179_DrawTextField(epd_display, lines[i], 14U, line_y[i], 372U,
+                                                       EPD_UC8179_TEXT_SIZE_16, EPD_UC8179_COLOR_BLACK);
+    if (status != EPD_UC8179_OK) return status;
+  }
+  return EPD_UC8179_OK;
+}
+#endif
 
 static EPD_UC8179_Status draw_error_status(void)
 {
@@ -684,6 +760,18 @@ static EPD_UC8179_Status update_clock_display(void)
     }
     floor_dirty = false;
   }
+#ifndef DEBUG
+  if (heating_dirty)
+  {
+    status = EPD_UC8179_BeginFrame(epd_display, EPD_UC8179_COLOR_WHITE);
+    if (status != EPD_UC8179_OK) return status;
+    status = draw_heating_fields();
+    if (status != EPD_UC8179_OK) return status;
+    status = EPD_UC8179_RefreshPartial(epd_display);
+    if (status != EPD_UC8179_OK) return status;
+    heating_dirty = false;
+  }
+#endif
   return EPD_UC8179_OK;
 }
 
@@ -796,6 +884,13 @@ static EPD_UC8179_Status refresh_settings_fields(bool refresh_time,
   return EPD_UC8179_RefreshPartial(epd_display);
 }
 
+static EPD_UC8179_Status refresh_full_frame(void)
+{
+  EPD_UC8179_Status status = EPD_UC8179_Refresh(epd_display);
+  if (status == EPD_UC8179_OK) last_full_refresh = HAL_GetTick();
+  return status;
+}
+
 static EPD_UC8179_Status draw_settings_page(void)
 {
   static const struct
@@ -877,7 +972,7 @@ static EPD_UC8179_Status draw_settings_page(void)
   {
     return status;
   }
-  return EPD_UC8179_Refresh(epd_display);
+  return refresh_full_frame();
 }
 
 static EPD_UC8179_Status draw_first_page(void)
@@ -952,14 +1047,21 @@ static EPD_UC8179_Status draw_first_page(void)
   }
   status = draw_pump_fields();
   if (status != EPD_UC8179_OK) return status;
+#ifndef DEBUG
+  status = draw_heating_fields();
+  if (status != EPD_UC8179_OK) return status;
+#endif
 
-  status = EPD_UC8179_Refresh(epd_display);
+  status = refresh_full_frame();
   if (status == EPD_UC8179_OK)
   {
     remember_displayed_rtc(&current_time, &current_date);
     measurements_dirty = false;
     pump_dirty = false;
     floor_dirty = false;
+#ifndef DEBUG
+    heating_dirty = false;
+#endif
     error_dirty = false;
     statistics_dirty = false;
   }
@@ -1014,7 +1116,7 @@ static EPD_UC8179_Status draw_statistics_page(void)
                                EPD_UC8179_TEXT_SIZE_16, EPD_UC8179_COLOR_BLACK);
   }
   if (status != EPD_UC8179_OK) return status;
-  status = EPD_UC8179_Refresh(epd_display);
+  status = refresh_full_frame();
   if (status == EPD_UC8179_OK)
   {
     remember_displayed_rtc(&time, &date);
@@ -1076,6 +1178,7 @@ static EPD_UC8179_Status draw_config_page(void)
     {"UJRAINDITASKOR ALAPERTEK", 70U, 420U, EPD_UC8179_TEXT_SIZE_16},
 #ifndef DEBUG
     {"KULTERI >", 460U, 400U, EPD_UC8179_TEXT_SIZE_16},
+    {"FUTES >", 358U, 400U, EPD_UC8179_TEXT_SIZE_16},
 #endif
     {"RESET", 640U, 400U, EPD_UC8179_TEXT_SIZE_16},
     {"<", DETAIL_BACK_X, DETAIL_BACK_Y, EPD_UC8179_TEXT_SIZE_32}
@@ -1094,7 +1197,7 @@ static EPD_UC8179_Status draw_config_page(void)
                                  labels[i].size, EPD_UC8179_COLOR_BLACK);
     if (status != EPD_UC8179_OK) return status;
   }
-  status = EPD_UC8179_Refresh(epd_display);
+  status = refresh_full_frame();
   if (status == EPD_UC8179_OK) remember_displayed_rtc(&time, &date);
   return status;
 }
@@ -1146,7 +1249,7 @@ static EPD_UC8179_Status draw_machine_config_page(void)
                                  labels[i].y, labels[i].size, EPD_UC8179_COLOR_BLACK);
     if (status != EPD_UC8179_OK) return status;
   }
-  status = EPD_UC8179_Refresh(epd_display);
+  status = refresh_full_frame();
   if (status == EPD_UC8179_OK)
   {
     remember_displayed_rtc(&time, &date);
@@ -1206,6 +1309,90 @@ static EPD_UC8179_Status adjust_machine_config(const GT911_TouchPoint *point)
   else return EPD_UC8179_OK;
   machine_config_changed = true;
   return draw_machine_config_page();
+}
+static void request_heating_action(uint8_t action, int16_t value)
+{
+  heating_action = action;
+  heating_action_value = value;
+  heating_action_request = true;
+}
+
+static EPD_UC8179_Status draw_heating_page(void)
+{
+  RTC_TimeTypeDef time = {0};
+  RTC_DateTypeDef date = {0};
+  char target[8];
+  uint8_t length = 0U;
+  const char *state = heating_clear_confirm ? "ERINTSD MEG: TORLES" :
+                      "AJANLAT CSAK TAJEKOZTATO, NEM VEZEREL";
+  const struct { const char *text; uint16_t x, y; EPD_UC8179_TextSize size; } labels[] =
+  {
+    {"FUTES BEALLITAS", 230U, 12U, EPD_UC8179_TEXT_SIZE_16},
+    {"BELSO CEL", 70U, 120U, EPD_UC8179_TEXT_SIZE_24},
+    {"-", 360U, 120U, EPD_UC8179_TEXT_SIZE_24},
+    {target, 420U, 120U, EPD_UC8179_TEXT_SIZE_24},
+    {"+", 520U, 120U, EPD_UC8179_TEXT_SIZE_24},
+    {"OPTIMALIZALAS", 70U, 220U, EPD_UC8179_TEXT_SIZE_24},
+    {heating_view.enabled ? "BE" : "KI", 420U, 220U, EPD_UC8179_TEXT_SIZE_24},
+    {"TANULT ADAT", 70U, 300U, EPD_UC8179_TEXT_SIZE_24},
+    {"TORLES", 420U, 300U, EPD_UC8179_TEXT_SIZE_24},
+    {state, 70U, 380U, EPD_UC8179_TEXT_SIZE_16},
+    {"<", DETAIL_BACK_X, DETAIL_BACK_Y, EPD_UC8179_TEXT_SIZE_32}
+  };
+  EPD_UC8179_Status status;
+  text_append_target(target, &length, heating_view.target);
+  text_append(target, &length, "C");
+  read_current_rtc(&time, &date);
+  status = EPD_UC8179_SetSolidPageBackground(epd_display, EPD_UC8179_COLOR_WHITE);
+  if (status != EPD_UC8179_OK) return status;
+  status = EPD_UC8179_BeginFrame(epd_display, EPD_UC8179_COLOR_WHITE);
+  if (status != EPD_UC8179_OK) return status;
+  status = draw_detail_clock(&time);
+  if (status != EPD_UC8179_OK) return status;
+  for (uint8_t i = 0U; i < (uint8_t)(sizeof(labels) / sizeof(labels[0])); ++i)
+  {
+    status = EPD_UC8179_DrawText(epd_display, labels[i].text, labels[i].x,
+                                 labels[i].y, labels[i].size, EPD_UC8179_COLOR_BLACK);
+    if (status != EPD_UC8179_OK) return status;
+  }
+  status = refresh_full_frame();
+  if (status == EPD_UC8179_OK)
+  {
+    remember_displayed_rtc(&time, &date);
+    heating_dirty = false;
+  }
+  return status;
+}
+
+static EPD_UC8179_Status adjust_heating_config(const GT911_TouchPoint *point)
+{
+  bool was_confirming = heating_clear_confirm;
+  heating_clear_confirm = false;
+  if (point->y >= 285U && point->y <= 345U && point->x >= 50U && point->x <= 700U)
+  {
+    if (was_confirming) request_heating_action(APP_UI_HEATING_CLEAR, 0);
+    else heating_clear_confirm = true;
+    return draw_heating_page();
+  }
+  if (point->y >= 200U && point->y <= 265U && point->x >= 50U && point->x <= 700U)
+  {
+    heating_view.enabled = !heating_view.enabled;
+    request_heating_action(APP_UI_HEATING_SET_ENABLED, heating_view.enabled ? 1 : 0);
+    return draw_heating_page();
+  }
+  if (point->y >= 100U && point->y <= 165U)
+  {
+    int16_t target = heating_view.target;
+    if (point->x >= 335U && point->x <= 400U) target = (int16_t)(target - HO_TARGET_STEP);
+    else if (point->x >= 500U && point->x <= 600U) target = (int16_t)(target + HO_TARGET_STEP);
+    if (target >= HO_TARGET_MIN && target <= HO_TARGET_MAX && target != heating_view.target)
+    {
+      heating_view.target = target;
+      request_heating_action(APP_UI_HEATING_SET_TARGET, target);
+      return draw_heating_page();
+    }
+  }
+  return was_confirming ? draw_heating_page() : EPD_UC8179_OK;
 }
 #endif
 
@@ -1634,10 +1821,27 @@ static EPD_UC8179_Status process_touch_frame(
       }
       return adjust_machine_config(point);
     }
+    if (current_page == APP_PAGE_HEATING_CONFIG)
+    {
+      if (point->x >= DETAIL_BACK_X_MIN && point->x <= DETAIL_BACK_X_MAX &&
+          point->y >= DETAIL_BACK_Y_MIN && point->y <= DETAIL_BACK_Y_MAX)
+      {
+        heating_clear_confirm = false;
+        current_page = APP_PAGE_CONFIG;
+        return draw_config_page();
+      }
+      return adjust_heating_config(point);
+    }
 #endif
     if (current_page == APP_PAGE_CONFIG)
     {
 #ifndef DEBUG
+      if (point->x >= 350U && point->x <= 435U &&
+          point->y >= 390U && point->y <= 435U)
+      {
+        current_page = APP_PAGE_HEATING_CONFIG;
+        return draw_heating_page();
+      }
       if (point->x >= 440U && point->x <= 600U &&
           point->y >= 390U && point->y <= 435U)
       {
@@ -1742,6 +1946,26 @@ void AppUI_SetMachineControlResult(bool valid, uint8_t interval, uint8_t sensors
   }
   machine_config_dirty = true;
 }
+
+void AppUI_SetHeating(const AppUI_HeatingView *view)
+{
+  if (view->enabled == heating_view.enabled && view->recommendation == heating_view.recommendation &&
+      view->recommended_c == heating_view.recommended_c && view->current_c == heating_view.current_c &&
+      view->confidence == heating_view.confidence && view->valid_hours == heating_view.valid_hours &&
+      view->target == heating_view.target && view->reason == heating_view.reason)
+    return;
+  heating_view = *view;
+  heating_dirty = true;
+}
+
+bool AppUI_TakeHeatingAction(uint8_t *action, int16_t *value)
+{
+  if (!heating_action_request) return false;
+  *action = heating_action;
+  *value = heating_action_value;
+  heating_action_request = false;
+  return true;
+}
 #endif
 
 void AppUI_SetIndoor(bool valid, float temperature, float humidity)
@@ -1800,6 +2024,21 @@ EPD_UC8179_Status AppUI_ProcessTouchFrame(
 EPD_UC8179_Status AppUI_Update(void)
 {
   EPD_UC8179_Status status;
+  if ((uint32_t)(HAL_GetTick() - last_full_refresh) >= FULL_REFRESH_INTERVAL_MS)
+  {
+    if (current_page == APP_PAGE_HOME) return draw_first_page();
+    if (current_page == APP_PAGE_CLOCK_SETTINGS)
+    {
+      status = update_settings_page();
+      return status == EPD_UC8179_OK ? draw_settings_page() : status;
+    }
+    if (current_page == APP_PAGE_STATISTICS) return draw_statistics_page();
+#ifndef DEBUG
+    if (current_page == APP_PAGE_MACHINE_CONFIG) return draw_machine_config_page();
+    if (current_page == APP_PAGE_HEATING_CONFIG) return draw_heating_page();
+#endif
+    return draw_config_page();
+  }
   if (current_page == APP_PAGE_HOME)
   {
     status = update_clock_display();
@@ -1816,6 +2055,10 @@ EPD_UC8179_Status AppUI_Update(void)
   else if (current_page == APP_PAGE_MACHINE_CONFIG)
   {
     status = machine_config_dirty ? draw_machine_config_page() : update_config_page();
+  }
+  else if (current_page == APP_PAGE_HEATING_CONFIG)
+  {
+    status = heating_dirty ? draw_heating_page() : update_config_page();
   }
 #endif
   else

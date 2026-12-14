@@ -19,7 +19,7 @@ _Static_assert(FLASH_DATA_DAYS * FLASH_DAY_BYTES <= FLASH_PAGE_SIZE,
 
 static bool flash_address_valid(uint32_t address)
 {
-  return (address >= FLASH_BACKUP_ADDR) && (address <= FLASH_BANK1_END - 1U) &&
+  return (address >= FLASH_HEATING_ADDR) && (address <= FLASH_BANK1_END - 1U) &&
          ((address & 1U) == 0U);
 }
 
@@ -35,7 +35,7 @@ HAL_StatusTypeDef FlashErasePage(uint32_t address)
   HAL_StatusTypeDef status;
   HAL_StatusTypeDef lock_status;
 
-  if ((address != FlashAddr) && (address != FLASH_BACKUP_ADDR))
+  if ((address != FlashAddr) && (address != FLASH_BACKUP_ADDR) && (address != FLASH_HEATING_ADDR))
   {
     return HAL_ERROR;
   }
@@ -73,6 +73,24 @@ HAL_StatusTypeDef FlashWrite(uint32_t Addr, uint16_t Data)
   status = HAL_FLASH_Program(FLASH_TYPEPROGRAM_HALFWORD, Addr, Data);
   lock_status = HAL_FLASH_Lock();
   return (status == HAL_OK) ? lock_status : status;
+}
+
+HAL_StatusTypeDef FlashWriteBlock(uint32_t address, const uint8_t *data, uint16_t length)
+{
+  if (data == NULL || (length & 1U) != 0U)
+  {
+    return HAL_ERROR;
+  }
+  for (uint16_t i = 0U; i < length; i += 2U)
+  {
+    uint16_t value = (uint16_t)(data[i] | ((uint16_t)data[i + 1U] << 8U));
+    HAL_StatusTypeDef status = FlashWrite(address + i, value);
+    if (status != HAL_OK)
+    {
+      return status;
+    }
+  }
+  return HAL_OK;
 }
 
 uint16_t FlashRead(uint32_t Addr)

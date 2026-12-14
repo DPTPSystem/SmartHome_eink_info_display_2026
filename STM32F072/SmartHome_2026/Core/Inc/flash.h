@@ -3,9 +3,11 @@
 
 #include "main.h"
 
-/* Az utolso ket 2 KB-os lap: 0x0801F000-0x0801FFFF. */
+/* Az utolso harom 2 KB-os lap: 0x0801E800-0x0801FFFF (a legalso a futesoptimalizalone). */
 #define FlashAddr 0x0801F800U
 #define FLASH_BACKUP_ADDR (FlashAddr - FLASH_PAGE_SIZE)
+/* Futesoptimalizalo adatlap (Release): a statisztikai lapok elott. */
+#define FLASH_HEATING_ADDR (FLASH_BACKUP_ADDR - FLASH_PAGE_SIZE)
 #define FLASH_DATA_DAYS 7U
 #define FLASH_DATA_VALUES_PER_DAY 9U
 
@@ -25,6 +27,7 @@ HAL_StatusTypeDef FlashWrite(uint32_t Addr, uint16_t Data);
 uint16_t FlashRead(uint32_t Addr);
 HAL_StatusTypeDef FlashErase(void);
 HAL_StatusTypeDef FlashErasePage(uint32_t address);
+HAL_StatusTypeDef FlashWriteBlock(uint32_t address, const uint8_t *data, uint16_t length);
 void FlashReadDatas(uint8_t adat[][FLASH_DATA_VALUES_PER_DAY]);
 HAL_StatusTypeDef FlashWriteDatas(uint8_t adat[][FLASH_DATA_VALUES_PER_DAY]);
 
