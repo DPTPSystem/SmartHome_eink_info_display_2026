@@ -7,7 +7,7 @@
 
 /* OFF: kikapcsolva; DEMO: tesztadatok, Flash-iras nelkul; LIVE: valos adatok es mentes. */
 #ifndef STATISTICS_MODE
-#define STATISTICS_MODE STATISTICS_DEMO
+#define STATISTICS_MODE STATISTICS_LIVE
 #endif
 
 #if (STATISTICS_MODE != STATISTICS_OFF) && \
