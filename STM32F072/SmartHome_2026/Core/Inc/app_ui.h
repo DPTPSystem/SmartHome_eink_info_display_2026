@@ -6,6 +6,9 @@
 #include "stm32f0xx_hal.h"
 #include "statistics_config.h"
 #include "statistics.h"
+#ifndef DEBUG
+#include "heating_optimizer.h"
+#endif
 
 #define APP_UI_FLOOR_SENSOR_MAX 8U
 
@@ -43,6 +46,8 @@ void AppUI_SetStatisticsSources(const StatisticsHxDay *hx, const Statistics_Day 
 AppUI_StatisticsMode AppUI_GetStatisticsMode(void);
 bool AppUI_IsLedEnabled(void);
 uint8_t AppUI_GetFloorSensorCount(void);
+void AppUI_SetIndoorOffset(int16_t offset);
+bool AppUI_TakeIndoorOffset(int16_t *offset);
 #ifndef DEBUG
 bool AppUI_TakeMachineControl(uint8_t *operation, uint8_t *interval, uint8_t *sensors);
 void AppUI_SetMachineControlResult(bool valid, uint8_t interval, uint8_t sensors);
@@ -63,6 +68,7 @@ typedef struct
   int16_t target;
   uint8_t supply_setpoint_c;
   const char *reason;
+  HoDefrostState defrost_state;
 } AppUI_HeatingView;
 
 void AppUI_SetHeating(const AppUI_HeatingView *view);

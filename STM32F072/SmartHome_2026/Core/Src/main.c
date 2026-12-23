@@ -45,10 +45,10 @@
 #include "nRF24L01.h"
 #include "machine_packet.h"
 #include "machine_control.h"
+#include "heating_optimizer.h"
 #ifndef DEBUG
 #include "history_client.h"
 #include "machine_stats.h"
-#include "heating_optimizer.h"
 #endif
 #include <string.h>
 #include "app_ui.h"
@@ -93,11 +93,21 @@ static GT911_Device touch_panel;
 static bool statistics_ready;
 static bool statistics_retry_pending;
 static uint32_t statistics_last_retry;
+static HeatingOptimizer heating;
+static uint8_t heating_blob[HO_BLOB_MAX];
 #ifndef DEBUG
 static HistoryClient history_client;
 static MachineStats machine_stats;
-static HeatingOptimizer heating;
-static uint8_t heating_blob[HO_BLOB_MAX];
+static bool heating_sequence_valid;
+static uint8_t heating_sequence;
+
+static bool heating_new_packet(uint8_t sequence)
+{
+  if (heating_sequence_valid && heating_sequence == sequence) return false;
+  heating_sequence_valid = true;
+  heating_sequence = sequence;
+  return true;
+}
 
 static bool heating_now(HoTime *t)
 {
@@ -114,14 +124,6 @@ static bool heating_now(HoTime *t)
   return true;
 }
 
-static void heating_save(void)
-{
-  uint16_t length = ho_serialize(&heating, heating_blob);
-  heating.save_needed = false;
-  if (FlashErasePage(FLASH_HEATING_ADDR) == HAL_OK)
-    (void)FlashWriteBlock(FLASH_HEATING_ADDR, heating_blob, length);
-}
-
 static void heating_publish(void)
 {
   HeatingOptimizerResult result;
@@ -136,6 +138,7 @@ static void heating_publish(void)
   view.target = heating.target;
   view.supply_setpoint_c = heating.supply_setpoint_c;
   view.reason = ho_reason_text(result.reason);
+  view.defrost_state = result.defrost_state;
   AppUI_SetHeating(&view);
 }
 
@@ -144,6 +147,17 @@ static int16_t heating_tenths(float value)
   return (int16_t)(value * 10.0f + (value >= 0.0f ? 0.5f : -0.5f));
 }
 #endif
+
+static void heating_save(void)
+{
+  uint16_t length = ho_serialize(&heating, heating_blob);
+  if (FlashErasePage(FLASH_HEATING_ADDR) != HAL_OK ||
+      FlashWriteBlock(FLASH_HEATING_ADDR, heating_blob, length) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  heating.save_needed = false;
+}
 
 /* nRF24L01 kulso allomas */
 uint8_t RxData[RF_PAYLOAD];
@@ -420,7 +434,7 @@ int main(void)
   bool touch_ready;
 
   /* AM2320 belso szenzor */
-  float Temperature = 0.0, Humidity = 0.0;
+  float RawTemperature = 0.0, Temperature = 0.0, Humidity = 0.0;
   Am2320_HandleTypeDef Am2320_;
 
   /* USER CODE END 1 */
@@ -487,10 +501,18 @@ int main(void)
     Error_Handler();
   }
 
+  if (!ho_deserialize(&heating, (const uint8_t *)FLASH_HEATING_ADDR, FLASH_PAGE_SIZE) &&
+      FlashRead(FLASH_HEATING_ADDR) != 0xFFFFU)
+  {
+    Error_Handler();
+  }
+  AppUI_SetIndoorOffset(heating.indoor_offset);
+
   /* AM2320 belso szenzor es statisztika */
   // A nem elerheto vagy hibas szenzor helyen -- jelenik meg.
   bool indoor_valid =
-      am2320_GetTemperatureAndHumidity(&Am2320_, &Temperature, &Humidity) == 0U;
+      am2320_GetTemperatureAndHumidity(&Am2320_, &RawTemperature, &Humidity) == 0U;
+  if (indoor_valid) Temperature = ho_compensate_indoor(RawTemperature, heating.indoor_offset);
   AppUI_SetIndoor(indoor_valid, Temperature, Humidity);
   AppUI_SetPeripheralError(APP_UI_ERROR_AM2320, !indoor_valid);
   if (indoor_valid && (Temperature >= 0.0f))
@@ -562,7 +584,6 @@ int main(void)
   hc_init(&history_client);
   machine_stats_init(&machine_stats);
   AppUI_SetStatisticsSources(history_client.days, machine_stats.days);
-  (void)ho_deserialize(&heating, (const uint8_t *)FLASH_HEATING_ADDR, FLASH_PAGE_SIZE);
   heating_publish();
 #endif
 
@@ -657,17 +678,17 @@ int main(void)
             }
             {
               HoTime heating_time;
-              HoSample heating_sample;
-              for (uint8_t i = 0U; i < 4U; ++i)
+              if (heating_now(&heating_time) && heating_new_packet(machine.sequence))
               {
-                heating_sample.ds_valid[i] = machine.sensor_valid[i];
-                heating_sample.ds[i] = machine.sensor_valid[i] ?
-                                       heating_tenths(machine.sensor_temperature[i]) : 0;
-              }
-              heating_sample.indoor_valid = indoor_valid;
-              heating_sample.indoor = indoor_valid ? heating_tenths(Temperature) : 0;
-              if (heating_now(&heating_time))
-              {
+                HoSample heating_sample;
+                for (uint8_t i = 0U; i < 4U; ++i)
+                {
+                  heating_sample.ds_valid[i] = machine.sensor_valid[i];
+                  heating_sample.ds[i] = machine.sensor_valid[i] ?
+                                         heating_tenths(machine.sensor_temperature[i]) : 0;
+                }
+                heating_sample.indoor_valid = indoor_valid;
+                heating_sample.indoor = indoor_valid ? heating_tenths(Temperature) : 0;
                 ho_add_sample(&heating, &heating_time, &heating_sample);
                 heating_publish();
               }
@@ -771,6 +792,20 @@ int main(void)
         }
       }
     }
+    {
+      int16_t offset;
+      if (AppUI_TakeIndoorOffset(&offset) && ho_set_indoor_offset(&heating, offset))
+      {
+        if (indoor_valid)
+        {
+          Temperature = ho_compensate_indoor(RawTemperature, heating.indoor_offset);
+          AppUI_SetIndoor(true, Temperature, Humidity);
+        }
+#ifndef DEBUG
+        heating_publish();
+#endif
+      }
+    }
 #ifndef DEBUG
     {
       uint8_t operation, interval, sensors;
@@ -838,7 +873,6 @@ int main(void)
             heating_publish();
           }
         }
-        if (heating.save_needed) heating_save();
       }
       {
         static uint32_t history_poll = 0U;
@@ -873,6 +907,7 @@ int main(void)
       }
     }
 #endif
+    if (heating.save_needed) heating_save();
     poll_floor_sensors();
     /* RTC, szenzorok es kijelzo frissitese */
     if ((now - last_rtc_poll) >= 1000U)
@@ -903,7 +938,8 @@ int main(void)
         measurement_date = current_date;
         /* AM2320 belso szenzor */
         indoor_valid =
-            am2320_GetTemperatureAndHumidity(&Am2320_, &Temperature, &Humidity) == 0U;
+            am2320_GetTemperatureAndHumidity(&Am2320_, &RawTemperature, &Humidity) == 0U;
+        if (indoor_valid) Temperature = ho_compensate_indoor(RawTemperature, heating.indoor_offset);
         AppUI_SetIndoor(indoor_valid, Temperature, Humidity);
         AppUI_SetPeripheralError(APP_UI_ERROR_AM2320, !indoor_valid);
         if (statistics_current && indoor_valid)

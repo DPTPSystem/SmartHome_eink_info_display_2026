@@ -70,6 +70,14 @@ static void run_tests(void)
   CHECK(entry->indoor_high == 21 && entry->indoor_low == 21);
   CHECK(FlashRead(FlashAddr) == 0x1234U && FlashRead(FLASH_BACKUP_ADDR) == 0x1234U);
   memcpy(saved_flash, (void *)FLASH_BACKUP_ADDR, sizeof(saved_flash));
+  CHECK(Statistics_RecordIndoor(-50.0f, 42.0f));
+  CHECK(Statistics_RecordIndoor(90.0f, 42.0f));
+  CHECK(!Statistics_RecordIndoor(-50.1f, 42.0f));
+  CHECK(!Statistics_RecordIndoor(90.1f, 42.0f));
+  CHECK(!Statistics_RecordOutdoor(-40.1f, 42.0f));
+  CHECK(!Statistics_RecordOutdoor(80.1f, 42.0f));
+  CHECK(entry->indoor_low == -50 && entry->indoor_high == 90);
+  CHECK(Statistics_Init() == HAL_OK);
 
   time.Hours = 12U;
   for (int cut = 1; cut <= 9; cut++)

@@ -1,6 +1,6 @@
 # Adattárolási memóriatérkép
 
-Állapot: a 2026. december 14-i forráskód alapján. Ez nem a készülékekből kiolvasott mentés: az aktuális tartalom és a programozó tényleges törlési beállítása nincs ellenőrizve. A két STM32 külön eszköz, így ugyanaz a cím nem ugyanazt a fizikai memóriát jelenti.
+Állapot: a 2026. december 23-i forráskód alapján. Ez nem a készülékekből kiolvasott mentés: az aktuális tartalom és a programozó tényleges törlési beállítása nincs ellenőrizve. A két STM32 külön eszköz, így ugyanaz a cím nem ugyanazt a fizikai memóriát jelenti.
 
 ## A firmware-frissítés legfontosabb kockázata
 
@@ -16,13 +16,17 @@ Flash: `0x08000000–0x0801FFFF`, összesen 128 KiB. A linker 122 KiB-ot (`0x080
 | Címtartomány | Tartalom | Megőrzés, jelentősége |
 |---|---|---|
 | `0x08000000–0x0801E7FF` | Beltéri firmware, konstansok, betűk/képi erőforrások | Firmware-feltöltéskor a program érintett részei cserélődnek. Nem felhasználói adatmentés. |
-| `0x0801E800–0x0801EFFF` | Fűtésoptimalizáló, verziózott és CRC-védett blob | Beltéri célhőmérséklet, optimalizáló BE/KI, kézzel megadott hőszivattyú-beállítás, tanult statisztika, legfeljebb 48 órás napló, szint, utolsó értékelés és javaslat. A funkció csak Release-ben fut. |
+| `0x0801E800–0x0801EFFF` | Beltéri korrekció és fűtésoptimalizáló, verziózott és CRC-védett blob | Beltéri hőmérséklet-korrekció, célhőmérséklet, optimalizáló BE/KI, kézzel megadott hőszivattyú-beállítás, tanult statisztika, legfeljebb 48 órás napló, szint, utolsó értékelés és javaslat. A korrekció Debug és Release buildben, az optimalizáló csak Release-ben fut. |
 | `0x0801F000–0x0801F7FF` | Statisztika egyik lapja | A másik lappal váltakozó pillanatkép/napló; nem független, kézzel készített biztonsági mentés. |
 | `0x0801F800–0x0801FFFF` | Statisztika másik lapja | Ugyanannak a kétlapos rendszernek a része, nem külön kültéri adatforrás. |
 
 A statisztikai lapok a beltéri AM2320 és a rádión érkező, **nem gépházi kültéri** mérés napi hőmérséklet- és páratartalom-minimumait/maximumait, valamint dátumokat tárolnak 31 napos gyűrűben. A valós gyűjtés és a Flash-mentés `LIVE` módban működik; a fordítási alapérték `DEMO`, a menüben beállított mód újraindításkor visszaáll. Az órahatárkor mentett napló miatt az utolsó mentés utáni változások elveszhetnek újraindításkor. A lapok elején a korábbi 7 napos formátumhoz fenntartott rész is található.
 
 A fűtési adatok nem minden mérés után kerülnek Flash-be: többek közt napi értékeléskor, beállításmódosításkor és igazolt szintváltáskor történik mentés. Áramkimaradáskor vagy frissítéskor az utolsó mentés óta tanult rész elveszhet. A mentés egyetlen lapon van, nem kétlapos biztonsági másolat.
+
+A beltéri hőmérséklet-korrekció a beállítóoldalról visszalépve ugyanezen a lapon mentődik; változtatása törli a fűtési tanulást, de a fűtési beállításokat megtartja. Az egyetlen lap törlése/írása alatti áramkimaradás a mentést elveszítheti.
+
+Az új, 4-es verzióra az 1–3-as fűtési blob betöltéskor migrálódik: a meglevő beállítások megmaradnak, de a régi szenzorkiosztással tanult adatok és a javaslat törlődnek. Az új formátumot a régi firmware nem feltétlenül tudja olvasni; frissítés előtt külön mentés ajánlott.
 
 ### Beltéri RAM és RTC
 
@@ -53,7 +57,7 @@ A történet gyűjtése és visszatöltése csak kültéri **Release** firmware-
 
 | Adat | Hol van? | Újraindítás/frissítés hatása |
 |---|---|---|
-| Kültéri mérési periódus és engedélyezett DS-szenzorok száma | RAM | Elvész, Release-ben 15 perc és 4 szenzor lesz az alapérték. A beltérin elvégzett mentés rádiós beállítás, **nem tartós kültéri Flash-mentés**. Debugban 1 perc és 4 szenzor az alap. |
+| Kültéri mérési periódus és engedélyezett DS-szenzorok száma | RAM | Elvész, Release és Debug módban 1 perc és 4 szenzor lesz az alapérték. A beltérin elvégzett mentés rádiós beállítás, **nem tartós kültéri Flash-mentés**. |
 | Pillanatnyi AM2320-/DS-mérések, rádiós küldés/nyugta állapota | RAM | Elvész, a következő mérésből és kommunikációból újraépül. |
 | Folyó napi, utolsó checkpoint utáni minták | RAM | Elvesznek; csak az utolsó sikeres ellenőrzőpont állítható vissza. |
 | Dátum és idő | RTC backup tartomány, LSE; Release-ben használva | A backup táp és órakör megmaradása esetén átvészelheti a resetet, de nem garantált. Érvénytelen óra esetén a beltéri a rádiós időegyeztetést kezdeményezheti. |

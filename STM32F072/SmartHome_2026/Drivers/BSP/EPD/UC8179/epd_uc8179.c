@@ -454,6 +454,7 @@ static bool get_text_scale(EPD_UC8179_TextSize size, uint8_t *scale)
     case EPD_UC8179_TEXT_SIZE_48: *scale = 6U; return true;
     case EPD_UC8179_TEXT_SIZE_64: *scale = 8U; return true;
     case EPD_UC8179_TEXT_SIZE_NUMERIC_FIT: *scale = 13U; return true;
+    case EPD_UC8179_TEXT_SIZE_192: *scale = 24U; return true;
     default: return false;
   }
 }

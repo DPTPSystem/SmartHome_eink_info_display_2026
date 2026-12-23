@@ -5,8 +5,13 @@
 #include "statistics_graph.h"
 #include "statistics_demo.h"
 #include "machine_control.h"
-#ifndef DEBUG
 #include "heating_optimizer.h"
+
+#ifdef DEBUG
+/* Keep the debug build within the Flash space reserved for firmware. */
+#define UI_SIZE_OPT __attribute__((optimize("Os")))
+#else
+#define UI_SIZE_OPT
 #endif
 
 #define FULL_REFRESH_INTERVAL_MS 3600000U
@@ -226,6 +231,9 @@ static AppUI_StatisticsMode statistics_mode = STATISTICS_MODE;
 static bool led_enabled = true;
 static bool dark_mode;
 static uint8_t floor_sensor_count = APP_UI_FLOOR_SENSOR_MAX;
+static int16_t indoor_offset;
+static int16_t saved_indoor_offset;
+static bool indoor_offset_request;
 static struct
 {
   bool valid;
@@ -243,9 +251,11 @@ static const uint16_t floor_x[] =
 typedef enum
 {
   APP_PAGE_HOME = 0,
+  APP_PAGE_LARGE_CLOCK,
   APP_PAGE_CLOCK_SETTINGS,
   APP_PAGE_STATISTICS,
   APP_PAGE_CONFIG,
+  APP_PAGE_INDOOR_OFFSET,
 #ifndef DEBUG
   APP_PAGE_MACHINE_CONFIG,
   APP_PAGE_HEATING_CONFIG,
@@ -287,7 +297,7 @@ static bool machine_config_dirty;
 static bool machine_config_changed;
 static bool machine_control_failed;
 static AppUI_HeatingView heating_view = {true, false, 0U, 0U, 0U, 0U, HO_TARGET_DEFAULT,
-                                         HO_SUPPLY_DEFAULT_C, "ADATGYUJTES"};
+                                         HO_SUPPLY_DEFAULT_C, "ADATGYUJTES", HO_DF_UNAVAILABLE};
 static bool heating_dirty;
 static bool heating_action_request;
 static uint8_t heating_action;
@@ -556,7 +566,12 @@ static EPD_UC8179_Status draw_heating_fields(void)
   text_append_target(lines[1], &length, heating_view.target);
   text_append(lines[1], &length, "C");
   length = 0U; lines[2][0] = '\0';
-  text_append(lines[2], &length, heating_view.reason);
+  text_append(lines[2], &length, ho_defrost_text(heating_view.defrost_state));
+  if (heating_view.defrost_state == HO_DF_NORMAL)
+  {
+    text_append(lines[2], &length, ": ");
+    text_append(lines[2], &length, heating_view.reason);
+  }
   length = 0U; lines[3][0] = '\0';
   text_append(lines[3], &length, "ADATSZINT ");
   text_append_number(lines[3], &length, heating_view.confidence);
@@ -662,7 +677,7 @@ static EPD_UC8179_Status refresh_error_status(void)
   return status;
 }
 
-static EPD_UC8179_Status refresh_clock_fields(const RTC_TimeTypeDef *time,
+static UI_SIZE_OPT EPD_UC8179_Status refresh_clock_fields(const RTC_TimeTypeDef *time,
                                              const RTC_DateTypeDef *date)
 {
   char time_text[6];
@@ -717,7 +732,7 @@ static EPD_UC8179_Status refresh_clock_fields(const RTC_TimeTypeDef *time,
   return EPD_UC8179_RefreshPartial(epd_display);
 }
 
-static EPD_UC8179_Status update_clock_display(void)
+static UI_SIZE_OPT EPD_UC8179_Status update_clock_display(void)
 {
   RTC_TimeTypeDef current_time = {0};
   RTC_DateTypeDef current_date = {0};
@@ -927,7 +942,7 @@ static EPD_UC8179_Status refresh_full_frame(void)
   return status;
 }
 
-static EPD_UC8179_Status draw_settings_page(void)
+static UI_SIZE_OPT EPD_UC8179_Status draw_settings_page(void)
 {
   static const struct
   {
@@ -1011,7 +1026,7 @@ static EPD_UC8179_Status draw_settings_page(void)
   return refresh_full_frame();
 }
 
-static EPD_UC8179_Status draw_first_page(void)
+static UI_SIZE_OPT EPD_UC8179_Status draw_first_page(void)
 {
   RTC_TimeTypeDef current_time = {0};
   RTC_DateTypeDef current_date = {0};
@@ -1119,7 +1134,7 @@ static EPD_UC8179_Status draw_detail_clock(const RTC_TimeTypeDef *time)
                                    EPD_UC8179_COLOR_BLACK);
 }
 
-static EPD_UC8179_Status draw_statistics_page(void)
+static UI_SIZE_OPT EPD_UC8179_Status draw_statistics_page(void)
 {
   RTC_TimeTypeDef time = {0};
   RTC_DateTypeDef date = {0};
@@ -1198,7 +1213,7 @@ static EPD_UC8179_Status update_statistics_page(void)
   return EPD_UC8179_OK;
 }
 
-static EPD_UC8179_Status draw_config_page(void)
+static UI_SIZE_OPT EPD_UC8179_Status draw_config_page(void)
 {
   RTC_TimeTypeDef time = {0};
   RTC_DateTypeDef date = {0};
@@ -1216,8 +1231,7 @@ static EPD_UC8179_Status draw_config_page(void)
     {dark_mode ? "SOTET" : "VILAGOS", 400U, 272U, EPD_UC8179_TEXT_SIZE_24},
     {"DS18B20", 70U, 342U, EPD_UC8179_TEXT_SIZE_24},
     {count_text, 400U, 342U, EPD_UC8179_TEXT_SIZE_24},
-    {"ERINTES: VALTAS", 70U, 398U, EPD_UC8179_TEXT_SIZE_16},
-    {"UJRAINDITASKOR ALAPERTEK", 70U, 420U, EPD_UC8179_TEXT_SIZE_16},
+    {"BELSO HOM. >", 70U, 400U, EPD_UC8179_TEXT_SIZE_16},
 #ifndef DEBUG
     {"KULTERI >", 460U, 400U, EPD_UC8179_TEXT_SIZE_16},
     {"FUTES >", 358U, 400U, EPD_UC8179_TEXT_SIZE_16},
@@ -1240,6 +1254,73 @@ static EPD_UC8179_Status draw_config_page(void)
     if (status != EPD_UC8179_OK) return status;
   }
   status = refresh_full_frame();
+  if (status == EPD_UC8179_OK) remember_displayed_rtc(&time, &date);
+  return status;
+}
+
+static UI_SIZE_OPT EPD_UC8179_Status draw_indoor_offset_page(void)
+{
+  RTC_TimeTypeDef time = {0};
+  RTC_DateTypeDef date = {0};
+  int16_t magnitude = indoor_offset < 0 ? (int16_t)-indoor_offset : indoor_offset;
+  char value[] = {indoor_offset < 0 ? '-' : '+',
+                  (char)('0' + magnitude / 100),
+                  (char)('0' + (magnitude / 10) % 10), '.',
+                  (char)('0' + magnitude % 10), 'C', '\0'};
+  const struct { const char *text; uint16_t x, y; EPD_UC8179_TextSize size; } labels[] =
+  {
+    {"BELSO HOM. KORREKCIO", 200U, 12U, EPD_UC8179_TEXT_SIZE_16},
+    {"-", 300U, 200U, EPD_UC8179_TEXT_SIZE_32},
+    {value, 360U, 200U, EPD_UC8179_TEXT_SIZE_32},
+    {"+", 560U, 200U, EPD_UC8179_TEXT_SIZE_32},
+    {"VISSZA: MENTES ES UJ TANULAS", 100U, 380U, EPD_UC8179_TEXT_SIZE_16},
+    {"<", DETAIL_BACK_X, DETAIL_BACK_Y, EPD_UC8179_TEXT_SIZE_32}
+  };
+  EPD_UC8179_Status status;
+  read_current_rtc(&time, &date);
+  status = EPD_UC8179_SetSolidPageBackground(epd_display, EPD_UC8179_COLOR_WHITE);
+  if (status != EPD_UC8179_OK) return status;
+  status = EPD_UC8179_BeginFrame(epd_display, EPD_UC8179_COLOR_WHITE);
+  if (status != EPD_UC8179_OK) return status;
+  status = draw_detail_clock(&time);
+  if (status != EPD_UC8179_OK) return status;
+  for (uint8_t i = 0U; i < (uint8_t)(sizeof(labels) / sizeof(labels[0])); ++i)
+  {
+    status = EPD_UC8179_DrawText(epd_display, labels[i].text, labels[i].x,
+                                 labels[i].y, labels[i].size, EPD_UC8179_COLOR_BLACK);
+    if (status != EPD_UC8179_OK) return status;
+  }
+  status = refresh_full_frame();
+  if (status == EPD_UC8179_OK) remember_displayed_rtc(&time, &date);
+  return status;
+}
+
+static UI_SIZE_OPT EPD_UC8179_Status draw_large_clock(bool full)
+{
+  RTC_TimeTypeDef time = {0};
+  RTC_DateTypeDef date = {0};
+  char time_text[6], date_text[11];
+  EPD_UC8179_Status status;
+  read_current_rtc(&time, &date);
+  if (!full && time.Hours == displayed_hour && time.Minutes == displayed_minute &&
+      date.Year == displayed_year && date.Month == displayed_month &&
+      date.Date == displayed_date) return EPD_UC8179_OK;
+  format_time_text(time_text, &time);
+  format_numeric_date_text(date_text, &date);
+  if (full)
+  {
+    status = EPD_UC8179_SetSolidPageBackground(epd_display, EPD_UC8179_COLOR_WHITE);
+    if (status != EPD_UC8179_OK) return status;
+  }
+  status = EPD_UC8179_BeginFrame(epd_display, EPD_UC8179_COLOR_WHITE);
+  if (status != EPD_UC8179_OK) return status;
+  status = EPD_UC8179_DrawTextField(epd_display, time_text, 40U, 156U, 720U,
+                                   EPD_UC8179_TEXT_SIZE_192, EPD_UC8179_COLOR_BLACK);
+  if (status != EPD_UC8179_OK) return status;
+  status = EPD_UC8179_DrawTextField(epd_display, date_text, 220U, 400U, 360U,
+                                   EPD_UC8179_TEXT_SIZE_48, EPD_UC8179_COLOR_BLACK);
+  if (status != EPD_UC8179_OK) return status;
+  status = full ? refresh_full_frame() : EPD_UC8179_RefreshPartial(epd_display);
   if (status == EPD_UC8179_OK) remember_displayed_rtc(&time, &date);
   return status;
 }
@@ -1478,7 +1559,7 @@ static EPD_UC8179_Status update_config_page(void)
   return EPD_UC8179_OK;
 }
 
-static EPD_UC8179_Status adjust_config(const GT911_TouchPoint *point)
+static UI_SIZE_OPT EPD_UC8179_Status adjust_config(const GT911_TouchPoint *point)
 {
   if (point->x < CONFIG_ROW_X_MIN || point->x > CONFIG_ROW_X_MAX)
     return EPD_UC8179_OK;
@@ -1570,7 +1651,7 @@ static SettingsField settings_field_for_touch(const GT911_TouchPoint *point,
   return SETTINGS_FIELD_NONE;
 }
 
-static EPD_UC8179_Status adjust_settings_value(SettingsField field,
+static UI_SIZE_OPT EPD_UC8179_Status adjust_settings_value(SettingsField field,
                                                int8_t direction)
 {
   RTC_DateTypeDef previous_date;
@@ -1827,7 +1908,7 @@ static EPD_UC8179_Status return_to_home_page(void)
   return draw_first_page();
 }
 
-static EPD_UC8179_Status process_touch_frame(
+static UI_SIZE_OPT EPD_UC8179_Status process_touch_frame(
     uint8_t point_count,
     const GT911_TouchPoint points[GT911_MAX_TOUCHES])
 {
@@ -1846,6 +1927,18 @@ static EPD_UC8179_Status process_touch_frame(
   {
     const GT911_TouchPoint *point = &points[index];
 
+    if (current_page == APP_PAGE_LARGE_CLOCK)
+    {
+      current_page = APP_PAGE_HOME;
+      return draw_first_page();
+    }
+    if (current_page == APP_PAGE_HOME &&
+        point->x >= HOME_TIME_X && point->x < HOME_TIME_X + HOME_TIME_WIDTH &&
+        point->y >= HOME_TIME_Y && point->y < HOME_TIME_Y + EPD_UC8179_TEXT_SIZE_32)
+    {
+      current_page = APP_PAGE_LARGE_CLOCK;
+      return draw_large_clock(true);
+    }
     if ((current_page == APP_PAGE_HOME) &&
         (point->x >= HOME_CLOCK_BUTTON_X_MIN) && (point->x <= HOME_CLOCK_BUTTON_X_MAX) &&
         (point->y >= HOME_CLOCK_BUTTON_Y_MIN) && (point->y <= HOME_CLOCK_BUTTON_Y_MAX))
@@ -1896,8 +1989,35 @@ static EPD_UC8179_Status process_touch_frame(
       return adjust_heating_config(point);
     }
 #endif
+    if (current_page == APP_PAGE_INDOOR_OFFSET)
+    {
+      if (point->x >= DETAIL_BACK_X_MIN && point->x <= DETAIL_BACK_X_MAX &&
+          point->y >= DETAIL_BACK_Y_MIN && point->y <= DETAIL_BACK_Y_MAX)
+      {
+        indoor_offset_request = indoor_offset != saved_indoor_offset;
+        saved_indoor_offset = indoor_offset;
+        current_page = APP_PAGE_CONFIG;
+        return draw_config_page();
+      }
+      if (point->y >= 180U && point->y <= 250U)
+      {
+        if (point->x >= 270U && point->x <= 340U && indoor_offset > HO_INDOOR_OFFSET_MIN)
+          --indoor_offset;
+        else if (point->x >= 540U && point->x <= 610U && indoor_offset < HO_INDOOR_OFFSET_MAX)
+          ++indoor_offset;
+        else return EPD_UC8179_OK;
+        return draw_indoor_offset_page();
+      }
+      return EPD_UC8179_OK;
+    }
     if (current_page == APP_PAGE_CONFIG)
     {
+      if (point->x >= 50U && point->x <= 240U &&
+          point->y >= 390U && point->y <= 435U)
+      {
+        current_page = APP_PAGE_INDOOR_OFFSET;
+        return draw_indoor_offset_page();
+      }
 #ifndef DEBUG
       if (point->x >= 350U && point->x <= 435U &&
           point->y >= 390U && point->y <= 435U)
@@ -1988,6 +2108,20 @@ void AppUI_SetStatisticsSources(const StatisticsHxDay *hx, const Statistics_Day 
 AppUI_StatisticsMode AppUI_GetStatisticsMode(void) { return statistics_mode; }
 bool AppUI_IsLedEnabled(void) { return led_enabled; }
 uint8_t AppUI_GetFloorSensorCount(void) { return floor_sensor_count; }
+void AppUI_SetIndoorOffset(int16_t offset)
+{
+  indoor_offset = offset;
+  saved_indoor_offset = offset;
+  indoor_offset_request = false;
+}
+
+bool AppUI_TakeIndoorOffset(int16_t *offset)
+{
+  if (!indoor_offset_request) return false;
+  *offset = indoor_offset;
+  indoor_offset_request = false;
+  return true;
+}
 
 #ifndef DEBUG
 bool AppUI_TakeMachineControl(uint8_t *operation, uint8_t *interval, uint8_t *sensors)
@@ -2019,7 +2153,7 @@ void AppUI_SetHeating(const AppUI_HeatingView *view)
       view->recommended_c == heating_view.recommended_c && view->current_c == heating_view.current_c &&
       view->confidence == heating_view.confidence && view->valid_hours == heating_view.valid_hours &&
       view->target == heating_view.target && view->supply_setpoint_c == heating_view.supply_setpoint_c &&
-      view->reason == heating_view.reason)
+      view->reason == heating_view.reason && view->defrost_state == heating_view.defrost_state)
     return;
   heating_view = *view;
   heating_dirty = true;
@@ -2118,6 +2252,8 @@ EPD_UC8179_Status AppUI_Update(void)
   if ((uint32_t)(HAL_GetTick() - last_full_refresh) >= FULL_REFRESH_INTERVAL_MS)
   {
     if (current_page == APP_PAGE_HOME) return draw_first_page();
+    if (current_page == APP_PAGE_LARGE_CLOCK) return draw_large_clock(true);
+    if (current_page == APP_PAGE_INDOOR_OFFSET) return draw_indoor_offset_page();
     if (current_page == APP_PAGE_CLOCK_SETTINGS)
     {
       status = update_settings_page();
@@ -2133,6 +2269,10 @@ EPD_UC8179_Status AppUI_Update(void)
   if (current_page == APP_PAGE_HOME)
   {
     status = update_clock_display();
+  }
+  else if (current_page == APP_PAGE_LARGE_CLOCK)
+  {
+    status = draw_large_clock(false);
   }
   else if (current_page == APP_PAGE_CLOCK_SETTINGS)
   {

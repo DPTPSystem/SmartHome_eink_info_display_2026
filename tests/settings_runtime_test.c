@@ -185,6 +185,11 @@ static void run_tests(void)
   tick += 800U;
   poll_floor_sensors();
   CHECK(read_mask == 0x07U && started_mask == 0U && !floor_error);
+  CHECK(heating_new_packet(0U));
+  CHECK(!heating_new_packet(0U));
+  CHECK(heating_new_packet(MACHINE_SEQUENCE));
+  CHECK(!heating_new_packet(MACHINE_SEQUENCE));
+  CHECK(heating_new_packet(0U));
   test_result = 1;
 }
 

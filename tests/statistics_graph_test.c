@@ -18,6 +18,7 @@ static bool capture_ui_text;
 static char captured_heating[4][64];
 static char captured_supply[64];
 static char captured_settings_time[64];
+static char captured_large_time[16], captured_large_date[16], captured_offset[16];
 static bool captured_clear_confirmation;
 static bool first_data_row;
 static uint8_t first_row_byte;
@@ -93,6 +94,15 @@ static bool write_port(void *context, bool data, const uint8_t *bytes, uint16_t 
           strcpy(captured_heating[(item->y - 282U) / 24U], item->text);
         if (item->x == 205U && item->y == 130U)
           strcpy(captured_settings_time, item->text);
+        if (item->x == 40U && item->y == 156U &&
+            item->size == EPD_UC8179_TEXT_SIZE_192)
+          strcpy(captured_large_time, item->text);
+        if (item->x == 220U && item->y == 400U &&
+            item->size == EPD_UC8179_TEXT_SIZE_48)
+          strcpy(captured_large_date, item->text);
+        if (item->x == 360U && item->y == 200U &&
+            item->size == EPD_UC8179_TEXT_SIZE_32)
+          strcpy(captured_offset, item->text);
         if (item->x == 420U && item->y == 170U)
           strcpy(captured_supply, item->text);
         if (item->x == 421U && item->y == 241U &&
@@ -332,7 +342,7 @@ static void run_ui_tests(void)
     points[0].x = 550U; points[0].y = 130U;
     CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
     CHECK(AppUI_TakeHeatingAction(&action, &value));
-    CHECK(action == APP_UI_HEATING_SET_TARGET && value == 225);
+    CHECK(action == APP_UI_HEATING_SET_TARGET && value == 235);
     CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
     points[0].x = 550U; points[0].y = 180U;
     CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
@@ -510,7 +520,8 @@ static void run_full_refresh_tests(void)
 {
   static RTC_HandleTypeDef rtc;
   GT911_TouchPoint points[GT911_MAX_TOUCHES] = {{0}};
-  AppUI_HeatingView view = {true, true, 32U, 31U, 2U, 120U, 230, 35U, "BELSO HIDEG, EMELES"};
+  AppUI_HeatingView view = {true, true, 32U, 31U, 2U, 120U, 230, 35U,
+                            "BELSO HIDEG, EMELES", HO_DF_NORMAL};
   unsigned before;
 
   tick = 0xFFFFF000U;
@@ -519,7 +530,30 @@ static void run_full_refresh_tests(void)
   CHECK(AppUI_Init(&display, &rtc) == EPD_UC8179_OK);
   CHECK(strcmp(captured_heating[0], "HOSZIV. JAVASLAT: 32C") == 0);
   CHECK(strcmp(captured_heating[1], "ELORE BECS:31C BELSO CEL:23.0C") == 0);
+  CHECK(strcmp(captured_heating[2], "NORMAL: BELSO HIDEG, EMELES") == 0);
   CHECK(strcmp(captured_heating[3], "ADATSZINT 2/3 ERV. ORA 120") == 0);
+
+  {
+    static const HoDefrostState states[] = {
+      HO_DF_SUSPECTED, HO_DF_CONFIRMED, HO_DF_RECOVERY, HO_DF_UNAVAILABLE
+    };
+    static const char *const labels[] = {
+      "LEOLVADAS GYANU", "LEOLVADAS IGAZOLT", "VISSZAALLAS", "NINCS ELEG ADAT"
+    };
+    view.recommendation = false;
+    for (uint8_t i = 0U; i < 4U; ++i)
+    {
+      view.defrost_state = states[i];
+      AppUI_SetHeating(&view);
+      CHECK(AppUI_Update() == EPD_UC8179_OK);
+      CHECK(strcmp(captured_heating[0], "FUTES OPTIMALIZALAS") == 0);
+      CHECK(strcmp(captured_heating[2], labels[i]) == 0);
+    }
+    view.defrost_state = HO_DF_NORMAL;
+    view.recommendation = true;
+    AppUI_SetHeating(&view);
+    CHECK(AppUI_Update() == EPD_UC8179_OK);
+  }
 
   before = full_refreshes;
   tick += 3599999U;
@@ -660,6 +694,73 @@ static void run_reception_tests(void)
   capture_ui_text = false;
 }
 
+static void run_large_clock_and_offset_tests(void)
+{
+  static RTC_HandleTypeDef rtc;
+  GT911_TouchPoint points[GT911_MAX_TOUCHES] = {{0}};
+  int16_t offset;
+  unsigned before;
+  tick = 0U;
+  now_time.Hours = 23U; now_time.Minutes = 59U;
+  now_date.Year = 26U; now_date.Month = 12U; now_date.Date = 31U;
+  now_date.WeekDay = RTC_WEEKDAY_THURSDAY;
+  capture_ui_text = true;
+  AppUI_SetIndoorOffset(99);
+  CHECK(AppUI_Init(&display, &rtc) == EPD_UC8179_OK);
+  points[0].x = 100U; points[0].y = 25U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(strcmp(captured_large_time, "23:59") == 0 &&
+        strcmp(captured_large_date, "2026-12-31") == 0);
+  before = all_refreshes;
+  CHECK(AppUI_Update() == EPD_UC8179_OK && all_refreshes == before);
+  now_time.Hours = 0U; now_time.Minutes = 0U;
+  now_date.Year = 27U; now_date.Month = 1U; now_date.Date = 1U;
+  now_date.WeekDay = RTC_WEEKDAY_FRIDAY;
+  CHECK(AppUI_Update() == EPD_UC8179_OK && all_refreshes > before);
+  CHECK(strcmp(captured_large_time, "00:00") == 0 &&
+        strcmp(captured_large_date, "2027-01-01") == 0);
+  tick += 3600000U;
+  before = full_refreshes;
+  CHECK(AppUI_Update() == EPD_UC8179_OK && full_refreshes == before + 1U);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 400U; points[0].y = 250U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 750U; points[0].y = 420U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 100U; points[0].y = 410U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(strcmp(captured_offset, "+09.9C") == 0);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 570U; points[0].y = 210U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(strcmp(captured_offset, "+10.0C") == 0);
+  CHECK(!AppUI_TakeIndoorOffset(&offset));
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(strcmp(captured_offset, "+10.0C") == 0);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 770U; points[0].y = 450U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(AppUI_TakeIndoorOffset(&offset) && offset == 100);
+  CHECK(!AppUI_TakeIndoorOffset(&offset));
+  AppUI_SetIndoorOffset(-100);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 100U; points[0].y = 410U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(strcmp(captured_offset, "-10.0C") == 0);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 300U; points[0].y = 210U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(strcmp(captured_offset, "-10.0C") == 0);
+  CHECK(AppUI_ProcessTouchFrame(0U, points) == EPD_UC8179_OK);
+  points[0].x = 770U; points[0].y = 450U;
+  CHECK(AppUI_ProcessTouchFrame(1U, points) == EPD_UC8179_OK);
+  CHECK(!AppUI_TakeIndoorOffset(&offset));
+  capture_ui_text = false;
+}
+
 static void run_tests(void)
 {
   RTC_DateTypeDef date = {0};
@@ -796,6 +897,8 @@ static void run_tests(void)
   run_full_refresh_tests();
   if (test_result != 0) return;
   run_reception_tests();
+  if (test_result != 0) return;
+  run_large_clock_and_offset_tests();
   if (test_result != 0) return;
   test_result = 1;
 }

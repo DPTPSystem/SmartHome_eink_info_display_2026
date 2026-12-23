@@ -166,7 +166,7 @@ static void run_tests(void)
   poll_radio();
   CHECK(!control_reply_pending && transmissions == 5U);
   CHECK(machine_control_decode(sent, MACHINE_CONTROL_RESPONSE, &response));
-  CHECK(response.id == 42U && response.interval == 15U && response.sensors == 4U);
+  CHECK(response.id == 42U && response.interval == 1U && response.sensors == 4U);
 
   control.id++;
   control.operation = MACHINE_CONTROL_WRITE;

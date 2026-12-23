@@ -329,7 +329,8 @@ static bool record_measurement(float temperature, float humidity, bool indoor)
 {
   uint32_t day_number;
   if (!initialized || active_page == 0U ||
-      !(temperature >= -40.0f && temperature <= 80.0f) ||
+      !(temperature >= (indoor ? -50.0f : -40.0f) &&
+        temperature <= (indoor ? 90.0f : 80.0f)) ||
       !(humidity >= 0.0f && humidity <= 100.0f) ||
       !valid_state_date(&current, &day_number)) return false;
   int8_t t = (int8_t)(temperature + ((temperature < 0.0f) ? -0.5f : 0.5f));

@@ -24,6 +24,7 @@ static HoTime now_time(void)
 static void reset(void)
 {
   ho_init(&opt);
+  ho_set_target(&opt, 220);
   ho_set_supply_setpoint(&opt, 32);
   clock_min = 0U;
 }
@@ -35,21 +36,22 @@ static void feed_ex(int16_t ds1, int16_t ds2, int16_t ds3, int16_t ds4, int16_t 
   ho_add_sample(&opt, &t, &s);
 }
 
-/* Normal hocserelo: DS1 = DS2-2, DS3 = DS2-7, DS4 = DS2-5 C. */
-static void feed(int16_t ds2, int16_t indoor)
+/* Normal hocserelo: DS4 a primer elomeno, DS2 a primer visszatero. */
+static void feed(int16_t ds4, int16_t indoor)
 {
-  feed_ex((int16_t)(ds2 - 20), ds2, (int16_t)(ds2 - 70), (int16_t)(ds2 - 50), indoor);
+  feed_ex((int16_t)(ds4 - 20), (int16_t)(ds4 - 50),
+          (int16_t)(ds4 - 70), ds4, indoor);
 }
 
-/* 15 percenkent mintaz; a belso homerseklet base + drift (0,1 C / nap). */
-static void run(uint32_t hours, int16_t ds2, int16_t base, int16_t drift)
+/* Harom percenkent mintaz; a belso homerseklet base + drift (0,1 C / nap). */
+static void run(uint32_t hours, int16_t ds4, int16_t base, int16_t drift)
 {
   uint32_t start = clock_min;
-  for (uint32_t i = 0U; i < hours * 4U; ++i)
+  for (uint32_t i = 0U; i < hours * 20U; ++i)
   {
     int16_t indoor = (int16_t)(base + (int32_t)drift * (int32_t)(clock_min - start) / 1440);
-    feed(ds2, indoor);
-    clock_min += 15U;
+    feed(ds4, indoor);
+    clock_min += 3U;
   }
 }
 
@@ -64,7 +66,7 @@ static void run_tests(void)
   ho_init(&opt);
   CHECK(opt.supply_setpoint_c == 35U);
 
-  /* A javaslat a beallitason alapul, a DS2 tovabbra is kulon mert szint. */
+  /* A javaslat a beallitason alapul, a DS4 kulon mert szint. */
   reset();
   ho_set_supply_setpoint(&opt, 35);
   run(5U * 24U + 8U, 330, 205, 0);
@@ -75,7 +77,7 @@ static void run_tests(void)
   run(24U, 330, 205, 0);
   CHECK(opt.reco_c == 0 && opt.reason == HO_REASON_SETTLING);
 
-  /* A tanult sikertelen szintek tovabbra is a DS2-hoz tartoznak. */
+  /* A tanult sikertelen szintek a DS4-hez tartoznak. */
   reset();
   ho_set_supply_setpoint(&opt, 35);
   run(5U * 24U + 8U, 330, 240, 0);
@@ -144,10 +146,10 @@ static void run_tests(void)
 
   /* T07: rendellenes hocserelo-viszony elnyomja a javaslatot. */
   reset();
-  for (uint32_t i = 0U; i < (5U * 24U + 8U) * 4U; ++i)
+  for (uint32_t i = 0U; i < (5U * 24U + 8U) * 20U; ++i)
   {
-    feed_ex(335, 320, 250, 270, 205);
-    clock_min += 15U;
+    feed_ex(335, 270, 250, 320, 205);
+    clock_min += 3U;
   }
   CHECK(opt.reco_c == 0 && opt.reason == HO_REASON_HX_ABNORMAL);
   CHECK((opt.hx_flags & HO_HX_HOT_NEGATIVE) != 0U);
@@ -156,36 +158,32 @@ static void run_tests(void)
   reset();
   run(2U * 24U + 10U, 320, 220, 0);
   {
-    uint16_t before = opt.total_valid_hours;
-    feed(320, 220); clock_min += 15U;
-    feed(260, 220); clock_min += 15U;
-    CHECK(opt.defrost_state == 1U && opt.last_quality == 1U);
+    feed_ex(299, 265, 250, 300, 220); clock_min += 3U;
+    CHECK(opt.defrost_state == HO_DF_SUSPECTED && opt.last_quality == 1U);
+    feed_ex(298, 258, 250, 290, 220); clock_min += 3U;
+    CHECK(opt.defrost_state == HO_DF_CONFIRMED);
     ho_result(&opt, &result);
     CHECK(result.state == HO_ST_DEFROST && result.data_quality == 1U);
-    /* T09: visszaallas: elobb atmenet, majd normal. */
-    feed(318, 220); clock_min += 15U;
-    CHECK(opt.defrost_state == 2U);
+    feed_ex(290, 220, 250, 230, 220); clock_min += 3U;
+    CHECK(opt.defrost_state == HO_DF_CONFIRMED);
+    /* T09: harom egymast koveto visszaallt minta. */
+    feed(320, 220); clock_min += 3U;
+    CHECK(opt.defrost_state == HO_DF_RECOVERY);
     ho_result(&opt, &result);
     CHECK(result.state == HO_ST_TRANSITION);
-    feed(318, 220); clock_min += 15U;
-    CHECK(opt.defrost_state == 2U);
-    feed(320, 220); clock_min += 15U;
-    CHECK(opt.defrost_state == 0U);
-    /* A 10:00-s ora 1 normal es 3 kizart mintabol all: ervenytelen. */
-    CHECK(opt.total_valid_hours == (uint16_t)(before - 0U) || opt.total_valid_hours == before + 1U);
-    CHECK(ho_log_get(&opt, 0U)->valid == 0U || ho_log_get(&opt, 0U)->ds[1] == 320);
+    feed(320, 220); clock_min += 3U;
+    CHECK(opt.defrost_state == HO_DF_RECOVERY);
+    feed(320, 220); clock_min += 3U;
+    CHECK(opt.defrost_state == HO_DF_NORMAL);
   }
 
   /* Defrost alatt nincs javaslat. */
   reset();
   run(5U * 24U + 6U, 320, 205, 0);
-  feed(320, 205); clock_min += 15U;
-  feed(320, 205); clock_min += 15U;
-  feed(320, 205); clock_min += 15U;
-  feed(260, 205); clock_min += 15U;
-  CHECK(opt.defrost_state == 1U);
-  feed(260, 205); clock_min += 15U;
-  CHECK(opt.reco_c == 0 && opt.reason == HO_REASON_DEFROST);
+  feed_ex(299, 265, 250, 300, 205); clock_min += 3U;
+  feed_ex(298, 258, 250, 290, 205); clock_min += 3U;
+  ho_result(&opt, &result);
+  CHECK(opt.defrost_state == HO_DF_CONFIRMED && !result.recommendation_available);
 
   /* T10: hianyzo adat: elavult mintak -> szenzorhiba, nincs javaslat. */
   reset();
@@ -207,13 +205,13 @@ static void run_tests(void)
       HoTime t = now_time();
       HoSample s = {{true, false, true, true}, {300, 0, 250, 270}, true, 220};
       ho_add_sample(&opt, &t, &s);
-      clock_min += 15U;
+      clock_min += 3U;
     }
     run(2U, 320, 220, 0);
     CHECK(opt.total_valid_hours <= before + 2U);
   }
 
-  /* T12: tartos DS2-valtozas = uj szint, rovid ingadozas nem. */
+  /* T12: tartos DS4-valtozas = uj szint, rovid ingadozas nem. */
   reset();
   run(3U * 24U, 320, 220, 0);
   run(2U, 350, 220, 0);
@@ -226,7 +224,7 @@ static void run_tests(void)
   reset();
   run(3U * 24U, 320, 220, 0);
   run(12U, 260, 220, 0);
-  CHECK(opt.defrost_state == 0U && ho_round_c(opt.level) == 26);
+  CHECK(opt.defrost_state == HO_DF_NORMAL && ho_round_c(opt.level) == 26);
 
   /* Uj szint utan a beallasi idoben nincs ujabb javaslat (nincs oszcillacio). */
   reset();
@@ -285,6 +283,135 @@ static void run_tests(void)
   test_result = 1;
 }
 
+static void run_defrost_tests(void)
+{
+  HoTime t;
+  HoSample invalid = {{true, true, true, false}, {300, 270, 250, 320}, true, 220};
+
+  /* Egyetlen tuske vagy ugyanabban a percben ismetelt minta nem igazol. */
+  reset();
+  run(1U, 320, 220, 0);
+  feed_ex(299, 265, 250, 300, 220);
+  CHECK(opt.defrost_state == HO_DF_SUSPECTED);
+  feed_ex(298, 258, 250, 290, 220);
+  CHECK(opt.defrost_state == HO_DF_SUSPECTED);
+  clock_min++;
+  feed(320, 220);
+  CHECK(opt.defrost_state == HO_DF_NORMAL);
+
+  /* A szekunder oldal egyideju esese nem kesleltetett reakcio. */
+  reset();
+  run(1U, 320, 220, 0);
+  feed_ex(288, 265, 238, 300, 220);
+  CHECK(opt.defrost_state == HO_DF_NORMAL);
+  clock_min++;
+  feed_ex(299, 265, 230, 300, 220);
+  CHECK(opt.defrost_state == HO_DF_NORMAL);
+
+  /* Azonos homersekletvaltozas 1 perc alatt gyors, 3 perc alatt nem. */
+  reset();
+  run(1U, 320, 220, 0);
+  feed_ex(300, 265, 250, 310, 220); clock_min++;
+  feed_ex(299, 265, 250, 300, 220);
+  CHECK(opt.defrost_state == HO_DF_SUSPECTED);
+  reset();
+  run(1U, 320, 220, 0);
+  feed_ex(300, 265, 250, 310, 220); clock_min += 3U;
+  feed_ex(299, 265, 250, 300, 220);
+  CHECK(opt.defrost_state == HO_DF_NORMAL);
+
+  /* 24 fok alatti DS2 nem tilt; DS4 24 fok ala esese utan is folytatodik. */
+  reset();
+  for (uint8_t i = 0U; i < 4U; ++i)
+  {
+    feed_ex(260, 225, 210, 275, 220);
+    clock_min++;
+  }
+  CHECK(opt.defrost_state == HO_DF_NORMAL);
+  feed_ex(259, 220, 210, 255, 220); clock_min++;
+  CHECK(opt.defrost_state == HO_DF_SUSPECTED);
+  feed_ex(258, 213, 210, 245, 220); clock_min++;
+  CHECK(opt.defrost_state == HO_DF_CONFIRMED);
+  feed_ex(255, 200, 210, 230, 220); clock_min++;
+  CHECK(opt.defrost_state == HO_DF_CONFIRMED);
+  ho_result(&opt, &result);
+  CHECK(result.state == HO_ST_DEFROST && !result.recommendation_available);
+
+  /* A 24 fok alatti stabil DS4 sem tiltja a felismero kezdo allapotat. */
+  reset();
+  for (uint8_t i = 0U; i < 4U; ++i)
+  {
+    feed_ex(200, 170, 150, 220, 220);
+    clock_min++;
+  }
+  CHECK(opt.defrost_state == HO_DF_NORMAL && opt.not_heating);
+  feed_ex(199, 165, 150, 200, 220); clock_min++;
+  CHECK(opt.defrost_state == HO_DF_SUSPECTED);
+  feed_ex(198, 158, 150, 190, 220); clock_min++;
+  CHECK(opt.defrost_state == HO_DF_CONFIRMED);
+
+  /* Allitsunk elo egy masodik igazolt ciklust a visszaallasi teszthez. */
+  reset();
+  for (uint8_t i = 0U; i < 4U; ++i)
+  {
+    feed_ex(260, 225, 210, 275, 220);
+    clock_min++;
+  }
+  feed_ex(259, 220, 210, 255, 220); clock_min++;
+  feed_ex(258, 213, 210, 245, 220); clock_min++;
+  CHECK(opt.defrost_state == HO_DF_CONFIRMED);
+
+  /* Visszaallast ujabb elteres megszakitja. */
+  feed_ex(260, 225, 210, 275, 220); clock_min++;
+  CHECK(opt.defrost_state == HO_DF_RECOVERY);
+  feed_ex(258, 213, 210, 245, 220); clock_min++;
+  CHECK(opt.defrost_state == HO_DF_CONFIRMED);
+
+  /* Nem ragad be: a 45 percet tullepve ujra bizonytalan. */
+  for (uint8_t i = 0U; i < 46U && opt.defrost_state != HO_DF_UNAVAILABLE; ++i)
+  {
+    feed_ex(258, 213, 210, 245, 220);
+    clock_min++;
+  }
+  CHECK(opt.defrost_state == HO_DF_UNAVAILABLE);
+  ho_result(&opt, &result);
+  CHECK(!result.recommendation_available);
+
+  /* Kieses, hianyzo szenzor es ora-visszaallitas uj alapot igenyel. */
+  reset();
+  run(1U, 320, 220, 0);
+  clock_min += 4U;
+  poll_now();
+  CHECK(opt.defrost_state == HO_DF_UNAVAILABLE);
+  ho_result(&opt, &result);
+  CHECK(!result.recommendation_available && result.data_quality == 2U);
+  run(1U, 320, 220, 0);
+  for (uint8_t sensor = 0U; sensor < 4U; ++sensor)
+  {
+    for (uint8_t i = 0U; i < 4U; ++i) invalid.ds_valid[i] = i != sensor;
+    t = now_time();
+    ho_add_sample(&opt, &t, &invalid);
+    CHECK(opt.defrost_state == HO_DF_UNAVAILABLE && opt.last_quality == 2U);
+    run(1U, 320, 220, 0);
+  }
+  run(1U, 320, 220, 0);
+  CHECK(opt.defrost_state == HO_DF_NORMAL);
+  clock_min -= 10U;
+  poll_now();
+  CHECK(opt.defrost_state == HO_DF_UNAVAILABLE);
+
+  /* Hianyzo beltéri adat mellett a regi javaslat nem jelenhet meg. */
+  reset();
+  run(5U * 24U + 8U, 320, 205, 0);
+  CHECK(opt.reco_c != 0);
+  invalid = (HoSample){{true, true, true, true}, {300, 270, 250, 320}, false, 0};
+  t = now_time();
+  ho_add_sample(&opt, &t, &invalid);
+  ho_result(&opt, &result);
+  CHECK(result.state == HO_ST_SENSOR_ERROR && !result.recommendation_available);
+  test_result = 1;
+}
+
 static void run_storage_tests(void)
 {
   uint16_t length;
@@ -303,26 +430,49 @@ static void run_storage_tests(void)
   CHECK(reloaded.reco_c == 36 && reloaded.last_eval_ymd == opt.last_eval_ymd);
   CHECK(memcmp(reloaded.bins, opt.bins, sizeof(opt.bins)) == 0);
   CHECK(ho_log_get(&reloaded, 0U)->indoor == ho_log_get(&opt, 0U)->indoor);
-  CHECK(ho_log_get(&reloaded, 5U)->ds[1] == ho_log_get(&opt, 5U)->ds[1]);
-  /* A regi blobbol a tanult adatok megmaradnak, a regi javaslat ervenytelen. */
+  CHECK(ho_log_get(&reloaded, 5U)->ds[3] == ho_log_get(&opt, 5U)->ds[3]);
+  reloaded.indoor_offset = -15;
+  reloaded.enabled = 0U;
+  length = ho_serialize(&reloaded, blob);
+  blob[2] = 3U;
+  CHECK(ho_deserialize(&opt, blob, length));
+  CHECK(opt.target == 215 && opt.enabled == 0U && opt.supply_setpoint_c == 35U &&
+        opt.indoor_offset == -15 && opt.total_valid_hours == 0U &&
+        opt.log_count == 0U && opt.reco_c == 0 && opt.save_needed);
   {
+    length = ho_serialize(&reloaded, blob);
+    uint16_t offset = HO_BLOB_HEADER + HO_BLOB_FIXED_V1 - HO_BINS * 4U + 1U;
+    uint16_t old_length = (uint16_t)(length - 2U);
+    memmove(blob + offset, blob + offset + 2U, length - offset - 2U);
+    blob[2] = 2U;
+    ho_put16(blob + 4, (uint16_t)(old_length - HO_BLOB_HEADER));
+    ho_put16(blob + 6, ho_crc16(blob + HO_BLOB_HEADER, (uint16_t)(old_length - HO_BLOB_HEADER)));
+    CHECK(ho_deserialize(&opt, blob, old_length));
+    CHECK(opt.target == 215 && opt.enabled == 0U && opt.supply_setpoint_c == 35U &&
+          opt.indoor_offset == 0 && opt.reco_c == 0 &&
+          opt.total_valid_hours == 0U && opt.log_count == 0U && opt.save_needed);
+  }
+  /* A regi blobok beallitasai megmaradnak, a korabbi tanulas torlodik. */
+  {
+    length = ho_serialize(&reloaded, blob);
     uint16_t offset = HO_BLOB_HEADER + HO_BLOB_FIXED_V1 - HO_BINS * 4U;
     uint16_t old_length = (uint16_t)((HO_BLOB_HEADER + HO_BLOB_FIXED_V1 +
-                                      opt.log_count * HO_BLOB_ENTRY + 1U) & ~1U);
-    memmove(blob + offset, blob + offset + 1U, length - offset - 1U);
+                                      reloaded.log_count * HO_BLOB_ENTRY + 1U) & ~1U);
+    memmove(blob + offset, blob + offset + 3U, length - offset - 3U);
     blob[2] = 1U;
     ho_put16(blob + 4, (uint16_t)(old_length - HO_BLOB_HEADER));
     ho_put16(blob + 6, ho_crc16(blob + HO_BLOB_HEADER, (uint16_t)(old_length - HO_BLOB_HEADER)));
     CHECK(ho_deserialize(&opt, blob, old_length));
-    CHECK(opt.supply_setpoint_c == 35U && opt.reco_c == 0 &&
+    CHECK(opt.supply_setpoint_c == 35U && opt.enabled == 0U && opt.reco_c == 0 &&
           opt.hours_at_level == 0U && opt.save_needed);
-    CHECK(opt.target == reloaded.target && opt.total_valid_hours == reloaded.total_valid_hours);
-    CHECK(memcmp(opt.bins, reloaded.bins, sizeof(opt.bins)) == 0);
-    CHECK(opt.log_count == reloaded.log_count &&
-          ho_log_get(&opt, 5U)->ds[1] == ho_log_get(&reloaded, 5U)->ds[1]);
+    CHECK(opt.target == reloaded.target && opt.indoor_offset == 0 &&
+          opt.total_valid_hours == 0U && opt.log_count == 0U);
+    for (uint8_t i = 0U; i < HO_BINS; ++i)
+      CHECK(opt.bins[i].hours == 0U && opt.bins[i].cold == 0U);
   }
   /* Ujrainditas utan az idokiesesi hezag ervenytelen oraval toltodik. */
   opt = reloaded;
+  opt.enabled = 1U;
   clock_min += 3U * 60U;
   poll_now();
   CHECK(ho_log_get(&opt, 0U)->valid == 0U && opt.log_count == HO_LOG_HOURS);
@@ -337,7 +487,7 @@ static void run_storage_tests(void)
   CHECK(!ho_deserialize(&opt, blob, length));
   CHECK(opt.target == HO_TARGET_DEFAULT && opt.log_count == 0U && opt.total_valid_hours == 0U);
   length = ho_serialize(&reloaded, blob);
-  blob[2] = 3U;
+  blob[2] = 5U;
   CHECK(!ho_deserialize(&opt, blob, length));
   length = ho_serialize(&reloaded, blob);
   blob[HO_BLOB_HEADER + HO_BLOB_FIXED_V1 - HO_BINS * 4U] = 99U;
@@ -355,6 +505,29 @@ static void run_storage_tests(void)
   ho_clear_learning(&opt);
   CHECK(opt.target == 230 && opt.supply_setpoint_c == 37U &&
         opt.total_valid_hours == 0U && opt.log_count == 0U);
+  CHECK(ho_set_indoor_offset(&opt, -100));
+  CHECK(ho_compensate_indoor(20.5f, opt.indoor_offset) == 10.5f);
+  CHECK(!ho_set_indoor_offset(&opt, -101) && opt.indoor_offset == -100);
+  CHECK(!ho_set_indoor_offset(&opt, 101) && opt.indoor_offset == -100);
+  length = ho_serialize(&opt, blob);
+  CHECK(ho_deserialize(&reloaded, blob, length) && reloaded.indoor_offset == -100);
+  ho_clear_learning(&reloaded);
+  CHECK(reloaded.indoor_offset == -100);
+  ho_put16(blob + HO_BLOB_HEADER + HO_BLOB_FIXED_V1 - HO_BINS * 4U + 1U, 101U);
+  ho_put16(blob + 6, ho_crc16(blob + HO_BLOB_HEADER, (uint16_t)(length - HO_BLOB_HEADER)));
+  CHECK(!ho_deserialize(&reloaded, blob, length));
+
+  reset();
+  run(5U * 24U + 8U, 320, 205, 0);
+  CHECK(opt.reason == HO_REASON_TOO_COLD);
+  CHECK(ho_set_indoor_offset(&opt, 15));
+  CHECK(opt.log_count == 0U && opt.total_valid_hours == 0U && opt.reco_c == 0 &&
+        opt.supply_setpoint_c == 32U && opt.target == 220);
+  CHECK(!ho_set_indoor_offset(&opt, 15));
+  run(5U * 24U + 8U, 320, (int16_t)(ho_compensate_indoor(20.5f, opt.indoor_offset) * 10), 0);
+  CHECK(opt.reason == HO_REASON_HOLD);
+  length = ho_serialize(&opt, blob);
+  CHECK(ho_deserialize(&reloaded, blob, length) && reloaded.indoor_offset == 15);
   test_result = 1;
 }
 
@@ -362,6 +535,7 @@ void test_done(void) { for (;;) {} }
 int main(void)
 {
   run_tests();
+  if (test_result == 1) { test_result = 0; run_defrost_tests(); }
   if (test_result == 1) { test_result = 0; run_storage_tests(); }
   test_done();
   return 0;
