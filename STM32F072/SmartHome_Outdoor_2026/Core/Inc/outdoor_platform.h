@@ -49,7 +49,8 @@ static bool hist_rtc_get(HistDateTime *now)
   now->year = hist_bin((uint8_t)(date >> 16U));
   now->month = hist_bin((uint8_t)((date >> 8U) & 0x1FU));
   now->day = hist_bin((uint8_t)date);
-  return machine_date_valid(now->year, now->month, now->day);
+  return machine_date_valid(now->year, now->month, now->day) &&
+         now->hour < 24U && now->minute < 60U && now->second < 60U;
 }
 
 static bool hist_rtc_set(const HistDateTime *now)

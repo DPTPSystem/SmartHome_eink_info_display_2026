@@ -529,7 +529,7 @@ static void run_full_refresh_tests(void)
   AppUI_SetHeating(&view);
   CHECK(AppUI_Init(&display, &rtc) == EPD_UC8179_OK);
   CHECK(strcmp(captured_heating[0], "HOSZIV. JAVASLAT: 32C") == 0);
-  CHECK(strcmp(captured_heating[1], "ELORE BECS:31C BELSO CEL:23.0C") == 0);
+  CHECK(strcmp(captured_heating[1], "PR.KILEPO:31C BELSO CEL:23.0C") == 0);
   CHECK(strcmp(captured_heating[2], "NORMAL: BELSO HIDEG, EMELES") == 0);
   CHECK(strcmp(captured_heating[3], "ADATSZINT 2/3 ERV. ORA 120") == 0);
 

@@ -43,6 +43,93 @@ static const Statistics_Day *find_day(uint8_t year, uint8_t month, uint8_t day)
   return NULL;
 }
 
+static uint16_t test_crc(uint16_t crc, const uint8_t *bytes, uint32_t length)
+{
+  while (length--)
+  {
+    crc ^= (uint16_t)*bytes++ << 8U;
+    for (uint8_t bit = 0U; bit < 8U; ++bit)
+      crc = (crc & 0x8000U) ? (uint16_t)((crc << 1U) ^ 0x1021U) : (uint16_t)(crc << 1U);
+  }
+  return crc;
+}
+
+static void put16(uint8_t *p, uint16_t value)
+{
+  p[0] = (uint8_t)value;
+  p[1] = (uint8_t)(value >> 8U);
+}
+
+static void run_v1_migration_tests(void)
+{
+  uint8_t *page = (uint8_t *)FlashAddr;
+  uint8_t metadata[8] = {7U, 0U, 0U, 0U, 26U, 12U, 23U, 9U};
+  Statistics_Day old_days[STATISTICS_DAYS] = {{0}};
+  Statistics_Day older = {26U, 12U, 22U, STATISTICS_INDOOR_VALID, 0, 0, 0, 0, 23, 21, 48, 41};
+  Statistics_Day today = {26U, 12U, 23U, STATISTICS_INDOOR_VALID, 0, 0, 0, 0, 24, 20, 50, 40};
+  uint8_t journal[14] = {0};
+  RTC_DateTypeDef date = {0};
+  RTC_TimeTypeDef time = {0};
+  uint16_t crc;
+  /* v1 snapshot es az azt koveto orankenti naplobejegyzes. */
+  memset((void *)FLASH_BACKUP_ADDR, 0xFF, 2U * FLASH_PAGE_SIZE);
+  memset(page, 0xA5, 70U);
+  old_days[0] = older;
+  put16(page + 70U, 0x5354U);
+  put16(page + 72U, 1U);
+  memcpy(page + 74U, metadata, sizeof(metadata));
+  memcpy(page + 86U, old_days, sizeof(old_days));
+  crc = test_crc(0xFFFFU, page, 70U);
+  crc = test_crc(crc, metadata, sizeof(metadata));
+  crc = test_crc(crc, (const uint8_t *)old_days, sizeof(old_days));
+  put16(page + 82U, crc);
+  put16(page + 84U, 0xA55AU);
+  memcpy(journal, &today, sizeof(today));
+  journal[12] = 10U;
+  memcpy(page + 458U, journal, sizeof(journal));
+  put16(page + 472U, test_crc(0xFFFFU, journal, sizeof(journal)));
+  put16(page + 474U, 0xA55AU);
+  memcpy(saved_flash, (void *)FLASH_BACKUP_ADDR, sizeof(saved_flash));
+  CHECK(Statistics_Init() == HAL_OK);
+  CHECK(find_day(26U, 12U, 22U) != NULL && find_day(26U, 12U, 23U)->indoor_low == 20);
+  date.Year = 26U; date.Month = 12U; date.Date = 23U; time.Hours = 10U;
+  fail_erase = true;
+  CHECK(Statistics_Advance(&date, &time) == HAL_ERROR);
+  fail_erase = false;
+  CHECK(Statistics_Init() == HAL_OK && find_day(26U, 12U, 23U)->indoor_high == 24);
+  {
+    static const int cuts[] = {1, 35, 45, 100, 200, 300, 390, 410};
+    for (unsigned i = 0U; i < sizeof(cuts) / sizeof(cuts[0]); ++i)
+    {
+      memcpy((void *)FLASH_BACKUP_ADDR, saved_flash, sizeof(saved_flash));
+      programs = 0U;
+      fail_program = cuts[i];
+      CHECK(Statistics_Init() == HAL_OK);
+      (void)Statistics_Advance(&date, &time);
+      fail_program = 0;
+      CHECK(Statistics_Init() == HAL_OK && find_day(26U, 12U, 22U) != NULL &&
+            find_day(26U, 12U, 23U)->indoor_low == 20);
+    }
+  }
+  memcpy((void *)FLASH_BACKUP_ADDR, saved_flash, sizeof(saved_flash));
+  CHECK(Statistics_Init() == HAL_OK);
+  CHECK(Statistics_Advance(&date, &time) == HAL_OK);
+  CHECK(FlashRead(FlashAddr + 72U) == 1U && FlashRead(FLASH_BACKUP_ADDR + 72U) == 2U);
+  CHECK(Statistics_RecordMachine(19.0f, 60.0f));
+  time.Hours = 11U;
+  CHECK(Statistics_Advance(&date, &time) == HAL_OK);
+  CHECK(Statistics_Init() == HAL_OK);
+  CHECK(find_day(26U, 12U, 22U) != NULL && find_day(26U, 12U, 23U)->indoor_low == 20);
+  const Statistics_Day *machine = Statistics_GetMachineDays();
+  bool found = false;
+  for (uint8_t i = 0U; i < STATISTICS_DAYS; ++i)
+    if (machine[i].year == 26U && machine[i].month == 12U && machine[i].day == 23U)
+      found = (machine[i].valid & STATISTICS_OUTDOOR_VALID) != 0U &&
+              machine[i].outdoor_high == 19;
+  CHECK(found);
+  test_result = 1;
+}
+
 static void run_tests(void)
 {
   RTC_DateTypeDef date = {0};
@@ -54,12 +141,20 @@ static void run_tests(void)
   CHECK(Statistics_Init() == HAL_ERROR);
   CHECK(FlashRead(FlashAddr) == 0x1234U && FlashRead(FlashAddr + 200U) == 0U);
   *(volatile uint16_t *)(FlashAddr + 200U) = 0xFFFFU;
+  *(volatile uint16_t *)(FLASH_BACKUP_ADDR + 70U) = 0x5354U;
+  *(volatile uint16_t *)(FLASH_BACKUP_ADDR + 72U) = 2U;
+  *(volatile uint16_t *)(FLASH_BACKUP_ADDR + 84U) = 0xA55AU;
+  CHECK(Statistics_Init() == HAL_ERROR);
+  CHECK(FlashRead(FLASH_BACKUP_ADDR + 84U) == 0xA55AU);
+  memset((void *)FLASH_BACKUP_ADDR, 0xFF, FLASH_PAGE_SIZE);
   CHECK(Statistics_Init() == HAL_OK);
   CHECK(Statistics_Advance(&date, &time) == HAL_OK);
   CHECK(Statistics_RecordOutdoor(-2.6f, 85.4f));
   CHECK(Statistics_RecordOutdoor(3.2f, 60.7f));
   CHECK(!Statistics_RecordOutdoor(0.0f, 70.0f));
   CHECK(Statistics_RecordIndoor(21.3f, 42.2f));
+  CHECK(Statistics_RecordMachine(15.1f, 70.0f));
+  CHECK(Statistics_RecordMachine(18.9f, 60.0f));
   CHECK(!Statistics_RecordIndoor(21.3f, 42.2f));
   time.Hours = 11U;
   CHECK(Statistics_Advance(&date, &time) == HAL_OK);
@@ -68,6 +163,16 @@ static void run_tests(void)
   CHECK(entry != NULL && entry->outdoor_high == 3 && entry->outdoor_low == -3);
   CHECK(entry->outdoor_humidity_high == 85U && entry->outdoor_humidity_low == 61U);
   CHECK(entry->indoor_high == 21 && entry->indoor_low == 21);
+  const Statistics_Day *machine = Statistics_GetMachineDays();
+  bool found_machine = false;
+  for (unsigned i = 0U; i < STATISTICS_DAYS; ++i)
+    if (machine[i].year == 26U && machine[i].month == 1U && machine[i].day == 31U)
+    {
+      CHECK(machine[i].outdoor_high == 19 && machine[i].outdoor_low == 15 &&
+            machine[i].outdoor_humidity_high == 70U && machine[i].outdoor_humidity_low == 60U);
+      found_machine = true;
+    }
+  CHECK(found_machine);
   CHECK(FlashRead(FlashAddr) == 0x1234U && FlashRead(FLASH_BACKUP_ADDR) == 0x1234U);
   memcpy(saved_flash, (void *)FLASH_BACKUP_ADDR, sizeof(saved_flash));
   CHECK(Statistics_RecordIndoor(-50.0f, 42.0f));
@@ -164,4 +269,10 @@ static void run_tests(void)
   test_result = 1;
 }
 void test_done(void) { __asm volatile ("bkpt 0"); }
-int main(void) { run_tests(); test_done(); return 0; }
+int main(void)
+{
+  run_tests();
+  if (test_result == 1) { test_result = 0; run_v1_migration_tests(); }
+  test_done();
+  return 0;
+}

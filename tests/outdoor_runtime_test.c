@@ -8,18 +8,19 @@ static bool outdoor_rtc_init(void) { return true; }
 
 volatile int test_result;
 static uint8_t flash_pages[HIST_PAGE_COUNT][HIST_PAGE_SIZE];
-static bool rtc_set_once, rtc_enabled;
+static bool rtc_set_once, rtc_enabled, rtc_read_ok = true;
 static HistDateTime rtc_now;
 static int writes_until_failure = -1;
 static unsigned flash_erases;
 
 static bool hist_rtc_valid(void) { return rtc_set_once; }
-static bool hist_rtc_get(HistDateTime *now) { *now = rtc_now; return rtc_set_once; }
+static bool hist_rtc_get(HistDateTime *now) { *now = rtc_now; return rtc_set_once && rtc_read_ok; }
 static bool hist_rtc_set(const HistDateTime *now)
 {
   if (!rtc_enabled) return false;
   rtc_now = *now;
   rtc_set_once = true;
+  rtc_read_ok = true;
   return true;
 }
 static const uint8_t *hist_page(uint8_t page) { return flash_pages[page]; }
@@ -275,6 +276,12 @@ static void run_history_tests(void)
   time.hour = 3U;
   hist_handle_request(&time, &response);
   CHECK(response.status == MACHINE_HISTORY_OK && rtc_now.hour == 12U);
+  rtc_read_ok = false;
+  response = request_day(11U, date);
+  CHECK(response.status == MACHINE_HISTORY_NO_CLOCK);
+  time.hour = 10U;
+  hist_handle_request(&time, &response);
+  CHECK(response.status == MACHINE_HISTORY_OK && rtc_read_ok);
 
   hist_init();
   rtc_now = date;
@@ -282,6 +289,9 @@ static void run_history_tests(void)
   packet = sample(21.0f, 0.0f, false);
   hist_add_sample(&packet, 4U);
   CHECK(hist_current.count[0] == 2U && hist_current.count[1] == 1U && hist_current.count[2] == 0U);
+  response = request_day(9U, date);
+  CHECK(response.status == MACHINE_HISTORY_OK && response.mask == 0x03U &&
+        response.average[0] == 205 && response.average[1] == 220);
 
   /* An hourly checkpoint survives a restart and still counts after a day change. */
   rtc_now.hour = 11U;
@@ -309,6 +319,45 @@ static void run_history_tests(void)
   CHECK(hist_storage_error);
   response = request_day(5U, date);
   CHECK(response.status == MACHINE_HISTORY_NO_DATA);
+  hist_storage_error = false;
+
+  /* Egyperces adatok teljes napja, majd hibas es sikeres napzaras. */
+  memset(flash_pages, 0xFF, sizeof(flash_pages));
+  memset(&hist_current, 0, sizeof(hist_current));
+  rtc_now = (HistDateTime){26U, 12U, 5U, 0U, 0U, 0U};
+  date = rtc_now;
+  for (uint16_t minute = 0U; minute < 1440U; ++minute)
+  {
+    rtc_now.hour = (uint8_t)(minute / 60U);
+    rtc_now.minute = (uint8_t)(minute % 60U);
+    packet = sample(30.0f, 25.0f, true);
+    packet.sensor_valid[2] = packet.sensor_valid[3] = true;
+    packet.sensor_temperature[2] = 27.0f;
+    packet.sensor_temperature[3] = 31.0f;
+    hist_add_sample(&packet, 4U);
+  }
+  CHECK(hist_current.count[0] == 1440U && hist_current.count[3] == 1440U &&
+        hist_current.sum[0] == 432000);
+  next_day(&rtc_now);
+  rtc_now.hour = rtc_now.minute = 0U;
+  writes_until_failure = 0;
+  packet = sample(50.0f, 45.0f, true);
+  hist_add_sample(&packet, 4U);
+  CHECK(hist_storage_error && hist_current.day == date.day &&
+        hist_current.count[0] == 1440U && hist_current.sum[0] == 432000);
+  writes_until_failure = -1;
+  hist_add_sample(&packet, 4U);
+  CHECK(hist_current.day == rtc_now.day && hist_current.count[0] == 1U &&
+        hist_current.sum[0] == 500);
+  response = request_day(10U, date);
+  CHECK(response.status == MACHINE_HISTORY_OK && response.mask == 0x0FU &&
+        response.average[0] == 300 && response.average[1] == 250 &&
+        response.average[2] == 270 && response.average[3] == 310);
+  rtc_now.hour = 1U;
+  hist_poll();
+  memset(&hist_current, 0, sizeof(hist_current));
+  hist_init();
+  CHECK(hist_current.active && hist_current.count[0] == 1U && hist_current.sum[0] == 500);
   hist_storage_error = false;
 
   /* The record ring keeps at least the newest 31 days across page swaps. */

@@ -8,9 +8,9 @@
 #define HC_TIMEOUT_MS 4000U
 #define HC_PAUSE_MS 30000U
 #define HC_YESTERDAY_RETRY_MS 600000U
+#define HC_TODAY_REFRESH_MS 300000U
 
-/* A beltéri oldali RAM-tábla; a kültéri egységtől napról napra kéri le a
- * lezárt napokat, a mai nap nem kérhető. */
+/* A beltéri RAM-tábla az aktuális és a lezárt napokat is lekéri. */
 typedef struct
 {
   StatisticsHxDay days[MACHINE_HISTORY_DAYS];
@@ -18,6 +18,11 @@ typedef struct
   uint8_t id, op, year, month, day;
   uint32_t started, sent, pause_until;
   bool paused, changed;
+  bool today_requested, finalize_previous;
+  bool yesterday_retry;
+  uint8_t today_year, today_month, today_day;
+  uint32_t today_sent;
+  uint32_t yesterday_retry_at;
 } HistoryClient;
 
 static inline uint32_t hc_key(uint8_t year, uint8_t month, uint8_t day)
@@ -111,9 +116,31 @@ static inline bool hc_next_request(HistoryClient *c, uint32_t now,
   c->paused = false;
   if (c->need_time)
     return hc_send(c, now, out, MACHINE_HISTORY_OP_TIME, y, m, d, hh, mi, ss);
-  /* Legregebbi hianyzo naptol a tegnapig. */
-  for (uint8_t k = MACHINE_HISTORY_DAYS - 1U; k >= 1U; --k)
+  if (!c->today_requested || c->today_year != y || c->today_month != m || c->today_day != d)
   {
+    if (c->today_requested) c->finalize_previous = true;
+    c->today_requested = true;
+    c->today_year = y; c->today_month = m; c->today_day = d;
+    c->today_sent = now;
+    return hc_send(c, now, out, MACHINE_HISTORY_OP_DAY, y, m, d, 0U, 0U, 0U);
+  }
+  if ((now - c->today_sent) >= HC_TODAY_REFRESH_MS)
+  {
+    c->today_sent = now;
+    return hc_send(c, now, out, MACHINE_HISTORY_OP_DAY, y, m, d, 0U, 0U, 0U);
+  }
+  if (c->yesterday_retry && (int32_t)(now - c->yesterday_retry_at) >= 0)
+    c->yesterday_retry = false;
+  if (c->finalize_previous && !c->yesterday_retry)
+  {
+    uint8_t ry = y, rm = m, rd = d;
+    machine_date_previous(&ry, &rm, &rd);
+    return hc_send(c, now, out, MACHINE_HISTORY_OP_DAY, ry, rm, rd, 0U, 0U, 0U);
+  }
+  /* A legfrissebb elozmenyek legyenek lathatok eloszor. */
+  for (uint8_t k = 1U; k < MACHINE_HISTORY_DAYS; ++k)
+  {
+    if (k == 1U && c->yesterday_retry) continue;
     uint8_t ry = y, rm = m, rd = d;
     for (uint8_t i = 0U; i < k; ++i) machine_date_previous(&ry, &rm, &rd);
     if (hc_slot(c, ry, rm, rd, false) == NULL)
@@ -146,9 +173,14 @@ static inline bool hc_handle_response(HistoryClient *c, uint32_t now,
   c->pending = false;
   if (response.status == MACHINE_HISTORY_NO_CLOCK)
   {
+    if (response.year == y && response.month == m && response.day == d)
+      c->today_requested = false;
     c->need_time = true;
     return true;
   }
+  if (response.year == y && response.month == m && response.day == d &&
+      response.status == MACHINE_HISTORY_NO_DATA)
+    return true;
   {
     uint8_t py = y, pm = m, pd = d;
     machine_date_previous(&py, &pm, &pd);
@@ -156,10 +188,12 @@ static inline bool hc_handle_response(HistoryClient *c, uint32_t now,
         response.month == pm && response.day == pd)
     {
       /* A tegnapi nap lehet, hogy a kulteri egyseg meg nem zarta le. */
-      c->paused = true;
-      c->pause_until = now + HC_YESTERDAY_RETRY_MS;
+      c->yesterday_retry = true;
+      c->yesterday_retry_at = now + HC_YESTERDAY_RETRY_MS;
       return true;
     }
+    if (response.year == py && response.month == pm && response.day == pd)
+      c->finalize_previous = false;
   }
   {
     StatisticsHxDay *slot = hc_slot(c, response.year, response.month, response.day, true);

@@ -43,6 +43,7 @@ typedef struct
 
 static HistAccumulator hist_current;
 static bool hist_storage_error;
+static bool hist_retry_pending;
 
 static uint16_t hist_crc(const uint8_t *data, uint16_t length)
 {
@@ -138,7 +139,8 @@ static bool hist_store_day(const MachineHistory *day)
   bool any = hist_newest_day(&page, &newest);
   if (any && hist_day_key(day->year, day->month, day->day) <=
              hist_day_key(newest.year, newest.month, newest.day))
-    return true;
+    return hist_day_key(day->year, day->month, day->day) ==
+           hist_day_key(newest.year, newest.month, newest.day);
   for (uint16_t s = 0U; s < HIST_DAY_SLOTS; ++s)
     if (hist_blank(hist_page(page) + s * HIST_DAY_SLOT, HIST_DAY_SLOT))
       return hist_write_day(page, s, day);
@@ -332,12 +334,14 @@ static void hist_start_day(const HistDateTime *now)
   hist_current.saved_hour = now->hour;
 }
 
-static void hist_finalize_current(void)
+static bool hist_finalize_current(void)
 {
   MachineHistory day;
-  if (!hist_current.active || !hist_accumulator_has_data()) return;
+  if (!hist_current.active || !hist_accumulator_has_data()) return true;
   hist_finish_day(&day);
-  if (!hist_store_day(&day)) hist_storage_error = true;
+  if (hist_store_day(&day)) return true;
+  hist_storage_error = true;
+  return false;
 }
 
 /* Restores the running day after a restart; an older day is finished first. */
@@ -348,6 +352,7 @@ static void hist_init(void)
   HistDateTime now;
   HistAccumulator saved;
   hist_storage_error = false;
+  hist_retry_pending = false;
   memset(&hist_current, 0, sizeof(hist_current));
   if (hist_newest_cp(&page, &slot, &saved)) hist_current = saved;
   if (hist_rtc_valid() && hist_rtc_get(&now))
@@ -355,32 +360,51 @@ static void hist_init(void)
     if (hist_current.active &&
         (hist_current.year != now.year || hist_current.month != now.month || hist_current.day != now.day))
     {
-      hist_finalize_current();
-      hist_start_day(&now);
+      if (hist_day_key(now.year, now.month, now.day) >
+          hist_day_key(hist_current.year, hist_current.month, hist_current.day) &&
+          hist_finalize_current())
+        hist_start_day(&now);
+      else
+      {
+        hist_storage_error = true;
+        hist_retry_pending = true;
+      }
     }
   }
 }
 
-static void hist_poll(void)
+static bool hist_poll(void)
 {
   HistDateTime now;
-  if (!hist_rtc_valid() || !hist_rtc_get(&now)) return;
+  if (hist_retry_pending) return false;
+  if (!hist_rtc_valid() || !hist_rtc_get(&now)) return false;
   if (!hist_current.active)
     hist_start_day(&now);
   else if (hist_current.year != now.year || hist_current.month != now.month ||
            hist_current.day != now.day)
   {
-    hist_finalize_current();
+    if (hist_day_key(now.year, now.month, now.day) <
+        hist_day_key(hist_current.year, hist_current.month, hist_current.day) ||
+        !hist_finalize_current())
+    {
+      hist_storage_error = true;
+      hist_retry_pending = true;
+      return false;
+    }
     hist_start_day(&now);
   }
   if (hist_current.dirty && now.hour != hist_current.saved_hour && !hist_save_checkpoint(now.hour))
+  {
     hist_storage_error = true;
+    hist_retry_pending = true;
+  }
+  return true;
 }
 
 static void hist_add_sample(const MachinePacket *sample, uint8_t sensor_count)
 {
-  hist_poll();
-  if (!hist_current.active) return;
+  hist_retry_pending = false;
+  if (!hist_poll() || !hist_current.active) return;
   for (uint8_t i = 0U; i < MACHINE_HISTORY_CHANNELS && i < sensor_count; ++i)
   {
     if (!sample->sensor_valid[i] || hist_current.count[i] == 0xFFFFU) continue;
@@ -394,6 +418,7 @@ static void hist_add_sample(const MachinePacket *sample, uint8_t sensor_count)
 /* Builds the response for a received history request in response. */
 static void hist_handle_request(const MachineHistory *request, MachineHistory *response)
 {
+  HistDateTime now;
   memset(response, 0, sizeof(*response));
   response->id = request->id;
   response->year = request->year;
@@ -403,11 +428,10 @@ static void hist_handle_request(const MachineHistory *request, MachineHistory *r
   {
     HistDateTime time = {request->year, request->month, request->day,
                          request->hour, request->minute, request->second};
-    if (!hist_rtc_valid() && !hist_rtc_set(&time))
+    if ((!hist_rtc_valid() || !hist_rtc_get(&now)) && !hist_rtc_set(&time))
       response->status = MACHINE_HISTORY_NO_CLOCK;
     else
     {
-      HistDateTime now;
       if (hist_rtc_get(&now))
       {
         response->year = now.year;
@@ -418,8 +442,18 @@ static void hist_handle_request(const MachineHistory *request, MachineHistory *r
     }
     return;
   }
-  if (!hist_rtc_valid())
+  if (!hist_rtc_valid() || !hist_rtc_get(&now))
     response->status = MACHINE_HISTORY_NO_CLOCK;
+  else if (hist_current.active &&
+           now.year == hist_current.year && now.month == hist_current.month &&
+           now.day == hist_current.day && request->year == hist_current.year &&
+           request->month == hist_current.month && request->day == hist_current.day &&
+           hist_accumulator_has_data())
+  {
+    hist_finish_day(response);
+    response->id = request->id;
+    response->status = MACHINE_HISTORY_OK;
+  }
   else if (hist_lookup_day(request->year, request->month, request->day, response))
   {
     response->id = request->id;

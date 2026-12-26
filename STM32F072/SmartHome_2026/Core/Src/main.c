@@ -48,7 +48,6 @@
 #include "heating_optimizer.h"
 #ifndef DEBUG
 #include "history_client.h"
-#include "machine_stats.h"
 #endif
 #include <string.h>
 #include "app_ui.h"
@@ -97,7 +96,6 @@ static HeatingOptimizer heating;
 static uint8_t heating_blob[HO_BLOB_MAX];
 #ifndef DEBUG
 static HistoryClient history_client;
-static MachineStats machine_stats;
 static bool heating_sequence_valid;
 static uint8_t heating_sequence;
 
@@ -582,8 +580,7 @@ int main(void)
   last_led_toggle = last_rtc_poll;
 #ifndef DEBUG
   hc_init(&history_client);
-  machine_stats_init(&machine_stats);
-  AppUI_SetStatisticsSources(history_client.days, machine_stats.days);
+  AppUI_SetStatisticsSources(history_client.days, Statistics_GetMachineDays());
   heating_publish();
 #endif
 
@@ -672,8 +669,8 @@ int main(void)
               RTC_DateTypeDef machine_date = {0};
               if ((HAL_RTC_GetTime(&hrtc, &machine_time, RTC_FORMAT_BIN) == HAL_OK) &&
                   (HAL_RTC_GetDate(&hrtc, &machine_date, RTC_FORMAT_BIN) == HAL_OK) &&
-                  machine_stats_record(&machine_stats, machine_date.Year, machine_date.Month,
-                                       machine_date.Date, machine.temperature, machine.humidity))
+                  update_statistics_clock(&machine_date, &machine_time) &&
+                  Statistics_RecordMachine(machine.temperature, machine.humidity))
                 AppUI_StatisticsChanged();
             }
             {

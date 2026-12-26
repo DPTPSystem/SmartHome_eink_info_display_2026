@@ -33,7 +33,7 @@
 #define HO_SUPPLY_MIN_C         25      /* javasolt elomeno tartomany, egesz C */
 #define HO_SUPPLY_MAX_C         45
 #define HO_SUPPLY_DEFAULT_C     35
-#define HO_HEATING_MIN          240     /* DS4 ez alatt nem szamit normal futesnek */
+#define HO_HEATING_MIN          240     /* DS2 ez alatt nem szamit normal futesnek */
 #define HO_EVAL_HOUR            7       /* a napi kiertekeles ideje */
 #define HO_LOG_HOURS            48      /* orankenti naplo hossza */
 #define HO_LONG_WINDOW          24      /* hosszu trendablak (ora) */
@@ -54,7 +54,6 @@
 #define HO_DF_CONFIRM_SAMPLES   2U
 #define HO_DF_RECOVERY_SAMPLES  3U
 #define HO_DF_MAX_MIN           45U
-#define HO_DF_MIN_DELTA         5
 #define HO_DF_DP_DROP           10
 #define HO_DF_MP_DROP2          20
 #define HO_DF_MP_RATE2          4
@@ -64,7 +63,7 @@
 #define HO_DF_RECOVER_BAND2     10
 #define HO_DF_RECOVER_DP        5
 /* Hocserelo elemzes */
-#define HO_HX_HOT_MIN           (-5)    /* DS4-DS1 ez alatt rendellenes */
+#define HO_HX_HOT_MIN           (-5)    /* DS2-DS1 ez alatt rendellenes */
 #define HO_HX_APPROACH_MAX      100     /* kozelites e felett rossz atadas: 10 C */
 #define HO_HX_COLD_MIN          (-10)
 
@@ -289,7 +288,11 @@ static inline bool ho_set_indoor_offset(HeatingOptimizer *o, int16_t offset)
   if (offset < HO_INDOOR_OFFSET_MIN || offset > HO_INDOOR_OFFSET_MAX ||
       offset == o->indoor_offset) return false;
   o->indoor_offset = offset;
-  ho_clear_learning(o);
+  o->hours_at_level = 0U;
+  o->pending_count = 0U;
+  o->reco_c = 0;
+  o->reason = HO_REASON_SETTLING;
+  o->save_needed = true;
   return true;
 }
 
@@ -468,13 +471,13 @@ static inline bool ho_indoor_window(const HeatingOptimizer *o, uint8_t n, uint8_
 static inline uint8_t ho_hx_flags(int16_t ds1, int16_t ds2, int16_t ds3, int16_t ds4)
 {
   uint8_t flags = 0U;
-  int16_t hot = (int16_t)(ds4 - ds1);
+  int16_t hot = (int16_t)(ds2 - ds1);
   if (hot < HO_HX_HOT_MIN) flags |= HO_HX_HOT_NEGATIVE;
   if (hot > HO_HX_APPROACH_MAX) flags |= HO_HX_HOT_HIGH;
   if (ds3 != HO_TEMP_INVALID && ds4 != HO_TEMP_INVALID)
   {
-    int16_t cold = (int16_t)(ds2 - ds3);
-    if ((int16_t)(ds4 - ds2) < 0) flags |= HO_HX_PRIMARY_NEG;
+    int16_t cold = (int16_t)(ds4 - ds3);
+    if ((int16_t)(ds2 - ds4) < 0) flags |= HO_HX_PRIMARY_NEG;
     if ((int16_t)(ds1 - ds3) < 0) flags |= HO_HX_SECONDARY_NEG;
     if (cold < HO_HX_COLD_MIN) flags |= HO_HX_COLD_NEGATIVE;
     if (cold > HO_HX_APPROACH_MAX) flags |= HO_HX_COLD_HIGH;
@@ -658,7 +661,7 @@ static inline void ho_advance(HeatingOptimizer *o, const HoTime *t)
 /* A homersekletek tizedfokban vannak; a ketszeres atlag megorzi a felezest. */
 static inline bool ho_defrost_update(HeatingOptimizer *o, const HoSample *s)
 {
-  int16_t dp = (int16_t)(s->ds[3] - s->ds[1]);
+  int16_t dp = (int16_t)(s->ds[1] - s->ds[3]);
   int16_t ds = (int16_t)(s->ds[0] - s->ds[2]);
   int16_t mp2 = (int16_t)(s->ds[1] + s->ds[3]);
   int16_t ms2 = (int16_t)(s->ds[0] + s->ds[2]);
@@ -673,7 +676,7 @@ static inline bool ho_defrost_update(HeatingOptimizer *o, const HoSample *s)
     int16_t mp_drop2 = (int16_t)(o->defrost_base_mp2 - mp2);
     int16_t ms_drop2 = (int16_t)(o->defrost_base_ms2 - ms2);
     int16_t ds_drop = (int16_t)(o->defrost_base_ds - ds);
-    evidence = (dp <= 0 || dp_drop >= HO_DF_DP_DROP) &&
+    evidence = ((o->defrost_base_dp > 0 && dp <= 0) || dp_drop >= HO_DF_DP_DROP) &&
                mp_drop2 >= HO_DF_MP_DROP2 &&
                mp_drop2 > ms_drop2 + HO_DF_LAG_MARGIN2 &&
                ds_drop < dp_drop;
@@ -685,8 +688,7 @@ static inline bool ho_defrost_update(HeatingOptimizer *o, const HoSample *s)
 
   if (o->defrost_state == HO_DF_UNAVAILABLE)
   {
-    bool stable = dp >= HO_DF_MIN_DELTA &&
-                  (!o->defrost_previous_valid ||
+    bool stable = (!o->defrost_previous_valid ||
                    (ho_abs16((int16_t)(mp2 - o->defrost_previous_mp2)) <=
                         (int32_t)HO_DF_STABLE_RATE2 * dt &&
                     ho_abs16((int16_t)(dp - o->defrost_previous_dp)) <= HO_DF_STABLE_DELTA));
@@ -782,7 +784,7 @@ static inline void ho_add_sample(HeatingOptimizer *o, const HoTime *t, const HoS
     return;
   }
   normal = ho_defrost_update(o, s);
-  if (s->ds[3] < HO_HEATING_MIN)
+  if (s->ds[1] < HO_HEATING_MIN)
   {
     o->not_heating = true;
     o->last_quality = 2U;
@@ -843,13 +845,13 @@ static inline void ho_result(const HeatingOptimizer *o, HeatingOptimizerResult *
   for (uint8_t i = 0U; i < 4U; ++i)
     means[i] = o->last_sample.ds_valid[i] ? o->last_sample.ds[i] : HO_TEMP_INVALID;
   if (means[1] != HO_TEMP_INVALID && means[3] != HO_TEMP_INVALID)
-    r->primary_delta = (int16_t)(means[3] - means[1]);
+    r->primary_delta = (int16_t)(means[1] - means[3]);
   if (means[0] != HO_TEMP_INVALID && means[2] != HO_TEMP_INVALID)
     r->secondary_delta = (int16_t)(means[0] - means[2]);
-  if (means[3] != HO_TEMP_INVALID && means[0] != HO_TEMP_INVALID)
-    r->hot_side_approach = (int16_t)(means[3] - means[0]);
-  if (means[1] != HO_TEMP_INVALID && means[2] != HO_TEMP_INVALID)
-    r->cold_side_approach = (int16_t)(means[1] - means[2]);
+  if (means[1] != HO_TEMP_INVALID && means[0] != HO_TEMP_INVALID)
+    r->hot_side_approach = (int16_t)(means[1] - means[0]);
+  if (means[3] != HO_TEMP_INVALID && means[2] != HO_TEMP_INVALID)
+    r->cold_side_approach = (int16_t)(means[3] - means[2]);
 
   if (o->enabled == 0U)
   {
@@ -946,7 +948,7 @@ static inline const char *ho_reason_text(uint8_t reason)
 /* ---- Tartos tarolas (verziozott, CRC-vel vedett blob) ---- */
 
 #define HO_BLOB_MAGIC     0x484FU
-#define HO_BLOB_VERSION   4U
+#define HO_BLOB_VERSION   5U
 #define HO_BLOB_HEADER    8U
 #define HO_BLOB_ENTRY     11U
 #define HO_BLOB_FIXED_V1  (2U + 1U + 2U + 2U + 2U + 2U + 1U + 4U + 1U + 1U + 1U + 4U + HO_BINS * 4U)
@@ -1027,7 +1029,8 @@ static inline bool ho_deserialize(HeatingOptimizer *o, const uint8_t *blob, uint
   uint8_t count;
   uint8_t version;
   if (available < HO_BLOB_HEADER + HO_BLOB_FIXED_V1 || ho_get16(blob) != HO_BLOB_MAGIC ||
-      (blob[2] != 1U && blob[2] != 2U && blob[2] != 3U && blob[2] != HO_BLOB_VERSION))
+      (blob[2] != 1U && blob[2] != 2U && blob[2] != 3U && blob[2] != 4U &&
+       blob[2] != HO_BLOB_VERSION))
   {
     ho_init(o);
     return false;
@@ -1090,7 +1093,13 @@ static inline bool ho_deserialize(HeatingOptimizer *o, const uint8_t *blob, uint
     if (e.valid > 1U) { ho_init(o); return false; }
     ho_log_push(o, &e);
   }
-  if (version < HO_BLOB_VERSION) ho_clear_learning(o);
+  if (version < 4U) ho_clear_learning(o);
+  else if (version == 4U)
+  {
+    o->reco_c = 0;
+    o->reason = HO_REASON_COLLECTING;
+    o->save_needed = true;
+  }
   return true;
 }
 

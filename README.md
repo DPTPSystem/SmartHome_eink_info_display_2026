@@ -76,7 +76,7 @@ Nem titkolt célom a saját szorakoztatásom mellett a megváltozott világ (202
 
 Az AM2320 belső hőmérsékletét és páratartalmát induláskor és percenként olvassa a program. Az nRF-en beérkezett legutóbbi külső hőmérséklet, páratartalom és akkufeszültség a következő percfrissítéskor jelenik meg. Az SPI2 órajele 6 MHz, az nRF24L01 10 MHz-es SPI-határértéke alatt. A csomag 0–1. bájtja a páratartalom tizedei, 2–3. bájtja az előjeles abszolút értékű hőmérséklet tizedei, a 6. bájt a feszültség egész része, a 7–8. bájt a századrésze; a több bájtos értékek nagyobb helyiértékű bájtja van elöl. A 4–5. bájtok ellenőrzése még nincs megvalósítva.
 
-Az általános beállítások `BELSO HOM. >` oldalán a beltéri AM2320 hőmérsékletéhez −10,0 és +10,0 °C között, 0,1 °C-os lépésekben adható korrekció. A `<` gombbal visszalépve a rendszer menti és azonnal alkalmazza a változást; módosításkor a fűtési tanulás újraindul, de annak beállításai megmaradnak. A kijelzés, a LIVE beltéri statisztika és a fűtési javaslat is a korrigált hőmérsékletet használja. A korábbi statisztikai rekordok nem módosulnak, így a változtatás napján a napi szélsőértékek különböző korrekcióval mért adatokat is tartalmazhatnak.
+Az általános beállítások `BELSO HOM. >` oldalán a beltéri AM2320 hőmérsékletéhez −10,0 és +10,0 °C között, 0,1 °C-os lépésekben adható korrekció. A `<` gombbal visszalépve a rendszer menti és azonnal alkalmazza a változást; a korábbi fűtési és statisztikai adatok megmaradnak, az addigi javaslat törlődik, és új beállási idő indul. A kijelzés, a LIVE beltéri statisztika és a fűtési javaslat is a korrigált hőmérsékletet használja. A változtatás napján a napi szélsőértékek különböző korrekcióval mért adatokat is tartalmazhatnak.
 
 A korrekció Debug és Release buildben is a fűtési adatokkal közös Flash-lapon marad meg újraindítás után. Az oldal egyetlen példányt tárol: írás közbeni áramkimaradás a mentést elveszítheti; írási vagy sérült mentési hiba esetén LED-es hibajelzés lép működésbe. A korábbi, 1-es és 2-es verziójú mentésekből a korrekció 0,0 °C-ként indul. A régebbi firmware a később mentett új formátumot nem feltétlenül tudja használni.
 
@@ -116,6 +116,8 @@ Az utolsó két lap címe `0x0801F000–0x0801FFFF`. A program a legutóbbi 31 n
 
 Az aktuális nap állapota óránként folytatólagos naplóba kerül. Napváltáskor a program a másik lapra írja az új állapotot, és csak teljes írás után tekinti érvényesnek. Újraindításkor az ellenőrzőösszeggel védett utolsó érvényes állapot áll helyre; az utolsó órában még nem mentett mérések elveszhetnek. A régi, első 70 bájtos heti adatterület változatlanul megőrződik, de hiányzó hónap és év miatt nem keveredik automatikusan az új statisztikába.
 
+Release-ben a gépházi AM2320 napi szélsőértékei is itt tárolódnak, külön a beltéri és a külön időjárás-állomás adataitól. Az 1-es statisztikaformátum a másik lapra, a meglévő adatokkal együtt migrálódik a 2-esre. A korábban csak RAM-ban létezett és már elveszett gépházi értékek nem állíthatók vissza. A régebbi firmware nem feltétlenül olvassa az új formátumot.
+
 Ismeretlen foglalt terület, Flash-hiba vagy napra visszafelé állított RTC esetén a statisztika leáll és `STAT ERROR` jelenik meg; a többi funkció tovább fut. Az RTC-t a legutóbb tárolt napra vagy későbbre kell állítani. A `FlashErase` és a teljes Flash-törlést végző firmware-programozás a mentett adatokat is törölheti.
 
 ### Diagram és üzemmód
@@ -124,6 +126,8 @@ A kezdőlapon a felső diagram a hőmérsékletet, az alsó a páratartalmat mut
 
 A diagram érintése a részletes statisztikai oldalra vezet. Az oldal nagyobb diagramokat, sűrűbb skálázást és minden naphoz dátumjelölést mutat; a bal felső óra tovább frissül. A jobb alsó `<` gombbal lehet visszatérni. OFF módban a lap jelzi, hogy a statisztika ki van kapcsolva.
 
+A `GEPHAZ+BELSO` nézet a gépházi AM2320 és a beltéri szenzor értékeit mutatja; a `KULSO+BELSO` nézet külső görbéjéhez külön időjárás-állomás szükséges. A `HOCSERELO` és `KOMBINALT` nézetben a négy DS napi átlaga látszik. Az új beltéri és kültéri Release firmware-rel a mai nap folyó átlaga is lekérhető, legfeljebb ötperces frissítéssel; a korábbi lezárt napokat a rendszer rádión tölti vissza.
+
 [Kezdőlapi diagram előnézete](./IMG/statistika.png) · [Részletes oldal előnézete](./IMG/statistika_nagy.png)
 
 A beállítóoldalon a sorok érintésével váltható a statisztika, a normál állapotjelző LED, a megjelenés és a DS18B20-szenzorok száma. A világos/sötét téma a teljes kijelzőt, a háttérképet és a diagramokat is invertálja. A LED kikapcsolása a normál villogásra vonatkozik; súlyos hiba esetén a hibajelzés megmarad. Az oldalról a jobb alsó `<` gombbal lehet visszalépni.
@@ -131,9 +135,9 @@ A beállítóoldalon a sorok érintésével váltható a statisztika, a normál 
 A statisztika üzemmódjai:
 
 - `STATISTICS_OFF`: nincs diagram, gyűjtés vagy statisztikai Flash-hozzáférés.
-- `STATISTICS_DEMO` **(alapértelmezett)**: a `Core\Inc\statistics_demo.h` 31 napi mintaadata látszik `TESZT` jelöléssel. A gyűjtés és a statisztikai Flash-olvasás/írás ki van kapcsolva.
+- `STATISTICS_DEMO`: a `Core\Inc\statistics_demo.h` 31 napi mintaadata látszik `TESZT` jelöléssel. A gyűjtés és a statisztikai Flash-olvasás/írás ki van kapcsolva.
 ![Demos statisztikai](https://github.com/DPTPSystem/SmartHome_eink_info_display_2026/blob/master/IMG/stat.jpg "Demos statisztikai diagramm")
-- `STATISTICS_LIVE`: a valódi mérések gyűjtése, mentése és megjelenítése aktív. Az új szélsőértékek és a napváltás frissítik a diagramot.
+- `STATISTICS_LIVE` **(alapértelmezett)**: a valódi mérések gyűjtése, mentése és megjelenítése aktív. Az új szélsőértékek és a napváltás frissítik a diagramot.
 
 A statisztika, a LED, a téma és a beltéri DS-szenzorszám beállítása csak RAM-ban marad: újraindításkor a LED bekapcsolt, a téma világos, a statisztika pedig a `Core\Inc\statistics_config.h` fájl `STATISTICS_MODE` fordítási alapértékére áll vissza. A beltéri hőmérséklet korrekciója viszont tartósan mentett. Mindhárom statisztikai mód kódja a firmware része; váltásukhoz nem kell újrafordítani. Külön Flash-kapcsoló nincs: a statisztikai Flash-hozzáférés csak LIVE módban engedélyezett. LIVE módból kilépéskor nincs külön mentés, ezért az órás mentés óta gyűjtött adatok áramtalanításkor elveszhetnek. A DEMO mód futás közben nem törli a korábbi adatokat, de a firmware feltöltőprogramjában külön ügyelni kell arra, hogy ne teljes Flash-törlést válasszunk.
 
@@ -141,19 +145,21 @@ Az ARM GCC és a Python `unicorn` csomag telepítése után a tárolás és a di
 
 A DS18B20-driver emulátoros tesztje: `python tests\run_ds18b20_test.py --toolchain <ARM-GCC-bin>`, illetve `--optimization 2` kapcsolóval optimalizált fordításban. A szimulált időzítés nem helyettesíti a fizikai mérést.
 
-A Debug build mérete 124 556 B text, 36 B data és 9 368 B BSS; a 122 KiB-os firmware-területből 336 B marad. A Release build 107 620 B text, 52 B data és 10 152 B BSS. Az új óraoldalt, korrekciót és Flash-mentést fizikai hardveren is ellenőrizni kell.
+A firmware helyszűke miatt Debug módban a statisztikai tároló is méretoptimalizálva fordul. Az óraoldalt, korrekciót és Flash-mentést fizikai hardveren is ellenőrizni kell.
 
 ### Adaptív fűtésoptimalizálás (Release)
 
 A beltéri egység a gépházi csomagokból (DS1–DS4) és a korrigált beltéri hőmérsékletből órás naplót, DS4-szintbecslést és defrost-állapotot épít, és naponta egyszer (7:00-kor) egész fokos előremenő-hőfok javaslatot (25–45 °C) számol. A hőszivattyút nem vezérli. A javaslat a főoldal alsó részén jelenik meg (`Core\Inc\heating_optimizer.h`); a cél (alapérték 23,0 °C), a BE/KI és a tanult adat törlése a BEÁLLÍTÁSOK → `FUTES >` oldalon állítható. A tanult adat a Flash 0x0801E800 lapján él, CRC-vel. Kültéri levegőhőmérsékletet nem használ. Teszt: `python tests\run_statistics_test.py --heating --toolchain <ARM-GCC-bin>`.
 
-A DS1 a ház felé menő szekunder előremenő, DS2 a bufferből a hőszivattyúba menő primer belépő, DS3 a házból jövő szekunder visszatérő, DS4 a hőszivattyúból a bufferbe menő primer kilépő; a szenzorok a lemezes hőcserélő csonkjainál vannak. A főoldali `ELORE BECS` a DS4 alapján becsült vízhőmérsékleti szint, nem a hőszivattyú tényleges beállítása. A `BELSO CEL` a kívánt beltéri hőmérséklet; az `ADATSZINT` az érvényes órákból meghatározott tanulási fokozat.
+A DS1 a ház felé menő szekunder előremenő, DS2 a hőcserélő primer belépője a hőszivattyú/buffer felől, DS3 a házból jövő szekunder visszatérő, DS4 a hőcserélő primer kilépője; a szenzorok a lemezes hőcserélő csonkjainál vannak. A főoldali `PR.KILEPO` a DS4 alapján becsült primer kilépő vízhőmérsékleti szint, nem a hőszivattyú tényleges beállítása. A `BELSO CEL` a kívánt beltéri hőmérséklet; az `ADATSZINT` az érvényes órákból meghatározott tanulási fokozat.
 
-A `FUTES >` oldalon a `HOSZIV. BEALL.` mezőbe a hőszivattyún ténylegesen beállított előremenőt kell beírni (25–45 °C, alapérték 35 °C), és kézi változtatáskor itt is át kell állítani. A javaslat ebből indul ki; a DS4 a mért szintet és a tanulást szolgáltatja. A beállítás módosítása után legalább 36 stabil, érvényes óra szükséges az új javaslathoz. Az 1–3-as mentési verziók betöltésekor a korábbi, más szenzorkiosztással tanult adatok és a régi javaslat törlődnek; az azokban szereplő beállítások megmaradnak (a hiányzók alapértéket kapnak). Az új 4-es formátumot régebbi firmware nem feltétlenül olvassa.
+A `FUTES >` oldalon a `HOSZIV. BEALL.` mezőbe a hőszivattyún ténylegesen beállított előremenőt kell beírni (25–45 °C, alapérték 35 °C), és kézi változtatáskor itt is át kell állítani. A javaslat ebből indul ki; a meglévő tanulás folytonossága érdekében a mért szint és a tanulás továbbra is DS4-alapú. A beállítás módosítása után legalább 36 stabil, érvényes óra szükséges az új javaslathoz. A 4-es fűtési mentés az 5-ösre váltáskor megőrzi a beállításokat, óranaplót és tanulást; a korábbi feltételezésekkel készült javaslat törlődik, az új kiértékelés a szokásos napi időpontban történik. Az 1–3-as mentési verziók betöltésekor a korábbi tanulás és a régi javaslat törlődnek; a beállítások megmaradnak (a hiányzók alapértéket kapnak). Az 5-ös formátumot régebbi firmware nem feltétlenül olvassa.
 
 #### Kísérleti leolvasásfelismerés
 
-Az algoritmus a primer különbséget (`DP = DS4 − DS2`), a szekunder különbséget (`DS = DS1 − DS3`), és az oldalak átlagát (`MP = (DS2 + DS4)/2`, `MS = (DS1 + DS3)/2`) követi az időben. Három stabil kezdőminta után, legalább 0,5 °C-os pozitív primer különbségnél az alapértékhez képest legalább 1,0 °C-os DP-csökkenést vagy előjelváltást, legalább 1,0 °C-os MP-csökkenést, legalább 0,2 °C/perc pillanatnyi MP-esést és a szekunder oldal lassabb reakcióját keresi; két egymást követő megfelelő minta jelzi a leolvasást. A DS2 24 °C alatti értéke nem tiltja a vizsgálatot. Visszaálláshoz három megfelelő minta szükséges; tartósan eltérő állapot 45 perc után újra bizonytalanná válik. A kijelzőn `NORMAL`, `LEOLVADAS GYANU`, `LEOLVADAS IGAZOLT`, `VISSZAALLAS` vagy `NINCS ELEG ADAT` látható; az „igazolt” is csak az algoritmus következtetése, nem közvetlen hőszivattyú-jelzés.
+Az algoritmus a primer különbséget (`DP = DS2 − DS4`), a szekunder különbséget (`DS = DS1 − DS3`), és az oldalak átlagát (`MP = (DS2 + DS4)/2`, `MS = (DS1 + DS3)/2`) követi az időben. Három stabil kezdőminta után – negatív primer különbség esetén is – az alapértékhez képest legalább 1,0 °C-os DP-csökkenést vagy pozitívból negatívba történő előjelváltást, legalább 1,0 °C-os MP-csökkenést, legalább 0,2 °C/perc pillanatnyi MP-esést és a szekunder oldal lassabb reakcióját keresi; két egymást követő megfelelő minta jelzi a leolvasást. A DS2 24 °C alatti értéke nem tiltja a leolvasás vizsgálatát, de az ilyen mintát a normál fűtési tanulás kizárja. Visszaálláshoz három megfelelő minta szükséges; tartósan eltérő állapot 45 perc után újra bizonytalanná válik. A kijelzőn `NORMAL`, `LEOLVADAS GYANU`, `LEOLVADAS IGAZOLT`, `VISSZAALLAS` vagy `NINCS ELEG ADAT` látható; az „igazolt” is csak az algoritmus következtetése, nem közvetlen hőszivattyú-jelzés.
+
+Normál hőleadásnál a DS2 − DS4 primer különbség jellemzően pozitív: a megadott 33,3 és 31,3 °C-os mérésekből +2,0 °C adódik. A napi hőcserélő-ellenőrzés a meleg oldalon DS2 − DS1-et, a hideg oldalon DS4 − DS3-at vizsgál. Negatív primer különbségnél a napi kiértékelés továbbra sem ad javaslatot.
 
 **A küszöbök kísérletiek, valós mérési sorral és hardveren még nem igazoltak; rövid vagy eltérő lefolyású ciklusok kimaradhatnak, téves jelzés is lehetséges.** Három percnél hosszabb mintakiesésnél, érvénytelen DS esetén vagy stabil kezdeti alap nélkül nincs megbízható állapot és az optimalizáló nem ad javaslatot. A 3 percnél ritkábbra állított kültéri periódus ezért nem használható a felismeréshez és a normál tanuláshoz. A rádiós újraküldéseket egyetlen váltakozó sorszámbit szűri: csomagvesztés vagy adóújraindítás után új mérés is kimaradhat, és a kiesés felismerése akár késhet.
 

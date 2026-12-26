@@ -2,15 +2,22 @@
 #include "flash.h"
 #include <string.h>
 
+#ifdef DEBUG
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
+#endif
+
 #define STAT_MAGIC 0x5354U
-#define STAT_VERSION 1U
+#define STAT_VERSION 2U
 #define STAT_COMMIT 0xA55AU
 #define STAT_LEGACY_BYTES 70U
 #define STAT_HEADER_BYTES 16U
 #define STAT_BASE_OFFSET (STAT_LEGACY_BYTES + STAT_HEADER_BYTES)
 #define STAT_BASE_BYTES (STATISTICS_DAYS * sizeof(Statistics_Day))
-#define STAT_LOG_OFFSET (STAT_BASE_OFFSET + STAT_BASE_BYTES)
-#define STAT_ENTRY_BYTES 18U
+#define STAT_V1_LOG_OFFSET (STAT_BASE_OFFSET + STAT_BASE_BYTES)
+#define STAT_LOG_OFFSET (STAT_BASE_OFFSET + 2U * STAT_BASE_BYTES)
+#define STAT_V1_ENTRY_BYTES 18U
+#define STAT_ENTRY_BYTES 30U
 
 _Static_assert(sizeof(Statistics_Day) == 12U, "Unexpected statistics layout");
 _Static_assert(STAT_LOG_OFFSET + 24U * STAT_ENTRY_BYTES <= FLASH_PAGE_SIZE,
@@ -19,6 +26,7 @@ _Static_assert(STAT_LOG_OFFSET + 24U * STAT_ENTRY_BYTES <= FLASH_PAGE_SIZE,
 typedef struct
 {
   Statistics_Day days[STATISTICS_DAYS];
+  Statistics_Day machine[STATISTICS_DAYS];
   uint8_t year, month, day, hour;
 } Statistics_State;
 
@@ -27,6 +35,7 @@ static Statistics_State candidate;
 static Statistics_State verified;
 static uint32_t active_page;
 static uint32_t generation;
+static uint16_t active_version;
 static bool initialized;
 
 static uint16_t crc_byte(uint16_t crc, uint8_t value)
@@ -116,7 +125,7 @@ static bool valid_state_date(const Statistics_State *state, uint32_t *day_number
 }
 
 static uint16_t snapshot_crc(uint32_t page, const Statistics_State *state,
-                             uint32_t sequence)
+                             uint32_t sequence, uint16_t version)
 {
   uint16_t crc = 0xFFFFU;
   uint8_t legacy[STAT_LEGACY_BYTES];
@@ -128,16 +137,22 @@ static uint16_t snapshot_crc(uint32_t page, const Statistics_State *state,
   read_bytes(page, legacy, sizeof(legacy));
   crc = crc_bytes(crc, legacy, sizeof(legacy));
   crc = crc_bytes(crc, metadata, sizeof(metadata));
-  return crc_bytes(crc, (const uint8_t *)state->days, sizeof(state->days));
+  crc = crc_bytes(crc, (const uint8_t *)state->days, sizeof(state->days));
+  if (version >= 2U)
+    crc = crc_bytes(crc, (const uint8_t *)state->machine, sizeof(state->machine));
+  return crc;
 }
 
-static bool load_page(uint32_t page, Statistics_State *state, uint32_t *sequence)
+static bool load_page(uint32_t page, Statistics_State *state, uint32_t *sequence,
+                      uint16_t *version)
 {
   uint8_t metadata[8];
   uint32_t day_number;
+  uint16_t page_version = FlashRead(page + 72U);
   if ((FlashRead(page + 70U) != STAT_MAGIC) ||
-      (FlashRead(page + 72U) != STAT_VERSION) ||
+      (page_version != 1U && page_version != STAT_VERSION) ||
       (FlashRead(page + 84U) != STAT_COMMIT)) return false;
+  memset(state, 0, sizeof(*state));
   read_bytes(page + 74U, metadata, sizeof(metadata));
   *sequence = (uint32_t)metadata[0] | ((uint32_t)metadata[1] << 8U) |
               ((uint32_t)metadata[2] << 16U) | ((uint32_t)metadata[3] << 24U);
@@ -146,28 +161,37 @@ static bool load_page(uint32_t page, Statistics_State *state, uint32_t *sequence
   state->day = metadata[6];
   state->hour = metadata[7];
   read_bytes(page + STAT_BASE_OFFSET, (uint8_t *)state->days, sizeof(state->days));
+  if (page_version >= 2U)
+    read_bytes(page + STAT_BASE_OFFSET + STAT_BASE_BYTES,
+               (uint8_t *)state->machine, sizeof(state->machine));
   if (!valid_state_date(state, &day_number) ||
-      FlashRead(page + 82U) != snapshot_crc(page, state, *sequence)) return false;
+      FlashRead(page + 82U) != snapshot_crc(page, state, *sequence, page_version)) return false;
 
-  for (uint32_t offset = STAT_LOG_OFFSET;
-       offset + STAT_ENTRY_BYTES <= FLASH_PAGE_SIZE; offset += STAT_ENTRY_BYTES)
+  uint32_t entry_bytes = page_version == 1U ? STAT_V1_ENTRY_BYTES : STAT_ENTRY_BYTES;
+  uint32_t payload_bytes = entry_bytes - 4U;
+  for (uint32_t offset = page_version == 1U ? STAT_V1_LOG_OFFSET : STAT_LOG_OFFSET;
+       offset + entry_bytes <= FLASH_PAGE_SIZE; offset += entry_bytes)
   {
-    uint8_t payload[14];
+    uint8_t payload[STAT_ENTRY_BYTES - 4U];
     uint32_t entry_day;
     Statistics_Day entry;
-    if (FlashRead(page + offset + 16U) != STAT_COMMIT) continue;
-    read_bytes(page + offset, payload, sizeof(payload));
-    if (FlashRead(page + offset + 14U) != crc_bytes(0xFFFFU, payload, sizeof(payload)))
+    if (FlashRead(page + offset + payload_bytes + 2U) != STAT_COMMIT) continue;
+    read_bytes(page + offset, payload, payload_bytes);
+    if (FlashRead(page + offset + payload_bytes) != crc_bytes(0xFFFFU, payload, payload_bytes))
       return false;
     memcpy(&entry, payload, sizeof(entry));
-    if (!ordinal(entry.year, entry.month, entry.day, &entry_day) || payload[12] > 23U)
+    uint8_t hour = payload[page_version == 1U ? 12U : 24U];
+    if (!ordinal(entry.year, entry.month, entry.day, &entry_day) || hour > 23U)
       return false;
     state->days[entry_day % STATISTICS_DAYS] = entry;
+    if (page_version >= 2U)
+      memcpy(&state->machine[entry_day % STATISTICS_DAYS], payload + 12U, sizeof(entry));
     state->year = entry.year;
     state->month = entry.month;
     state->day = entry.day;
-    state->hour = payload[12];
+    state->hour = hour;
   }
+  *version = page_version;
   return true;
 }
 
@@ -191,12 +215,16 @@ static HAL_StatusTypeDef write_snapshot(uint32_t target, uint32_t source,
   if (status == HAL_OK)
     status = write_bytes(target + STAT_BASE_OFFSET, (const uint8_t *)state->days,
                          sizeof(state->days));
-  if (status == HAL_OK) status = FlashWrite(target + 82U, snapshot_crc(source, state, sequence));
+  if (status == HAL_OK)
+    status = write_bytes(target + STAT_BASE_OFFSET + STAT_BASE_BYTES,
+                         (const uint8_t *)state->machine, sizeof(state->machine));
+  if (status == HAL_OK) status = FlashWrite(target + 82U, snapshot_crc(source, state, sequence, STAT_VERSION));
   if (status == HAL_OK) status = FlashWrite(target + 84U, STAT_COMMIT);
   if (status == HAL_OK)
   {
     uint32_t read_sequence;
-    if (!load_page(target, &verified, &read_sequence) ||
+    uint16_t version;
+    if (!load_page(target, &verified, &read_sequence, &version) || version != STAT_VERSION ||
         read_sequence != sequence || memcmp(&verified, state, sizeof(*state)) != 0)
     {
       status = HAL_ERROR;
@@ -207,10 +235,10 @@ static HAL_StatusTypeDef write_snapshot(uint32_t target, uint32_t source,
 
 HAL_StatusTypeDef Statistics_Init(void)
 {
-  Statistics_State other;
   uint32_t first_seq = 0U, second_seq = 0U;
-  bool first = load_page(FlashAddr, &current, &first_seq);
-  bool second = load_page(FLASH_BACKUP_ADDR, &other, &second_seq);
+  uint16_t first_version = 0U, second_version = 0U;
+  bool first = load_page(FlashAddr, &current, &first_seq, &first_version);
+  bool second = load_page(FLASH_BACKUP_ADDR, &candidate, &second_seq, &second_version);
   initialized = false;
 
   if (first || second)
@@ -218,14 +246,16 @@ HAL_StatusTypeDef Statistics_Init(void)
     if (second && (!first || ((second_seq != first_seq) &&
                                 (uint32_t)(second_seq - first_seq) < 0x80000000U)))
     {
-      current = other;
+      current = candidate;
       active_page = FLASH_BACKUP_ADDR;
       generation = second_seq;
+      active_version = second_version;
     }
     else
     {
       active_page = FlashAddr;
       generation = first_seq;
+      active_version = first_version;
     }
     initialized = true;
     return HAL_OK;
@@ -234,13 +264,16 @@ HAL_StatusTypeDef Statistics_Init(void)
   if (!erased(FlashAddr + STAT_LEGACY_BYTES, FLASH_PAGE_SIZE - STAT_LEGACY_BYTES) ||
       (!erased(FLASH_BACKUP_ADDR, FLASH_PAGE_SIZE) &&
        ((FlashRead(FLASH_BACKUP_ADDR + 70U) != STAT_MAGIC) ||
-        (FlashRead(FLASH_BACKUP_ADDR + 72U) != STAT_VERSION))))
+        (FlashRead(FLASH_BACKUP_ADDR + 72U) != STAT_VERSION &&
+         FlashRead(FLASH_BACKUP_ADDR + 72U) != 1U) ||
+        FlashRead(FLASH_BACKUP_ADDR + 84U) == STAT_COMMIT)))
   {
     return HAL_ERROR;
   }
   memset(&current, 0, sizeof(current));
   active_page = 0U;
   generation = 0U;
+  active_version = STAT_VERSION;
   initialized = true;
   return HAL_OK;
 }
@@ -255,10 +288,22 @@ static void prepare_day(Statistics_State *state, const RTC_DateTypeDef *date,
     if (!ordinal(entry->year, entry->month, entry->day, &stored_day) ||
         stored_day > day_number || day_number - stored_day >= STATISTICS_DAYS)
       memset(entry, 0, sizeof(*entry));
+    entry = &state->machine[i];
+    if (!ordinal(entry->year, entry->month, entry->day, &stored_day) ||
+        stored_day > day_number || day_number - stored_day >= STATISTICS_DAYS)
+      memset(entry, 0, sizeof(*entry));
   }
   Statistics_Day *entry = &state->days[day_number % STATISTICS_DAYS];
   if ((entry->year != date->Year) || (entry->month != date->Month) ||
       (entry->day != date->Date))
+  {
+    memset(entry, 0, sizeof(*entry));
+    entry->year = date->Year;
+    entry->month = date->Month;
+    entry->day = date->Date;
+  }
+  entry = &state->machine[day_number % STATISTICS_DAYS];
+  if (entry->year != date->Year || entry->month != date->Month || entry->day != date->Date)
   {
     memset(entry, 0, sizeof(*entry));
     entry->year = date->Year;
@@ -282,11 +327,11 @@ HAL_StatusTypeDef Statistics_Advance(const RTC_DateTypeDef *date,
   {
     prepare_day(&current, date, time, day_number);
     status = write_snapshot(FLASH_BACKUP_ADDR, FlashAddr, &current, 1U);
-    if (status == HAL_OK) { active_page = FLASH_BACKUP_ADDR; generation = 1U; }
+    if (status == HAL_OK) { active_page = FLASH_BACKUP_ADDR; generation = 1U; active_version = STAT_VERSION; }
     return status;
   }
   if (!valid_state_date(&current, &old_day) || day_number < old_day) return HAL_ERROR;
-  if (day_number != old_day)
+  if (day_number != old_day || active_version != STAT_VERSION)
   {
     candidate = current;
     prepare_day(&candidate, date, time, day_number);
@@ -297,23 +342,25 @@ HAL_StatusTypeDef Statistics_Advance(const RTC_DateTypeDef *date,
       current = candidate;
       active_page = target;
       generation++;
+      active_version = STAT_VERSION;
     }
     return status;
   }
   if (current.hour == time->Hours) return HAL_OK;
 
-  uint8_t payload[14];
+  uint8_t payload[STAT_ENTRY_BYTES - 4U];
   memcpy(payload, &current.days[day_number % STATISTICS_DAYS], sizeof(Statistics_Day));
-  payload[12] = time->Hours;
-  payload[13] = 0U;
+  memcpy(payload + 12U, &current.machine[day_number % STATISTICS_DAYS], sizeof(Statistics_Day));
+  payload[24] = time->Hours;
+  payload[25] = 0U;
   for (uint32_t offset = STAT_LOG_OFFSET;
        offset + STAT_ENTRY_BYTES <= FLASH_PAGE_SIZE; offset += STAT_ENTRY_BYTES)
   {
     if (!erased(active_page + offset, STAT_ENTRY_BYTES)) continue;
     status = write_bytes(active_page + offset, payload, sizeof(payload));
     if (status == HAL_OK)
-      status = FlashWrite(active_page + offset + 14U, crc_bytes(0xFFFFU, payload, sizeof(payload)));
-    if (status == HAL_OK) status = FlashWrite(active_page + offset + 16U, STAT_COMMIT);
+      status = FlashWrite(active_page + offset + sizeof(payload), crc_bytes(0xFFFFU, payload, sizeof(payload)));
+    if (status == HAL_OK) status = FlashWrite(active_page + offset + sizeof(payload) + 2U, STAT_COMMIT);
     if (status == HAL_OK) current.hour = time->Hours;
     return status;
   }
@@ -325,7 +372,7 @@ HAL_StatusTypeDef Statistics_Advance(const RTC_DateTypeDef *date,
   return status;
 }
 
-static bool record_measurement(float temperature, float humidity, bool indoor)
+static bool record_measurement(float temperature, float humidity, bool indoor, bool machine)
 {
   uint32_t day_number;
   if (!initialized || active_page == 0U ||
@@ -335,7 +382,8 @@ static bool record_measurement(float temperature, float humidity, bool indoor)
       !valid_state_date(&current, &day_number)) return false;
   int8_t t = (int8_t)(temperature + ((temperature < 0.0f) ? -0.5f : 0.5f));
   uint8_t h = (uint8_t)(humidity + 0.5f);
-  Statistics_Day *entry = &current.days[day_number % STATISTICS_DAYS];
+  Statistics_Day *entry = machine ? &current.machine[day_number % STATISTICS_DAYS] :
+                                    &current.days[day_number % STATISTICS_DAYS];
   uint8_t mask = indoor ? STATISTICS_INDOOR_VALID : STATISTICS_OUTDOOR_VALID;
   int8_t *high = indoor ? &entry->indoor_high : &entry->outdoor_high;
   int8_t *low = indoor ? &entry->indoor_low : &entry->outdoor_low;
@@ -358,15 +406,26 @@ static bool record_measurement(float temperature, float humidity, bool indoor)
 
 bool Statistics_RecordIndoor(float temperature, float humidity)
 {
-  return record_measurement(temperature, humidity, true);
+  return record_measurement(temperature, humidity, true, false);
 }
 
 bool Statistics_RecordOutdoor(float temperature, float humidity)
 {
-  return record_measurement(temperature, humidity, false);
+  return record_measurement(temperature, humidity, false, false);
 }
+
+bool Statistics_RecordMachine(float temperature, float humidity)
+{
+  return record_measurement(temperature, humidity, false, true);
+}
+
+const Statistics_Day *Statistics_GetMachineDays(void) { return current.machine; }
 
 const Statistics_Day *Statistics_GetDays(void)
 {
   return initialized ? current.days : NULL;
 }
+
+#ifdef DEBUG
+#pragma GCC pop_options
+#endif

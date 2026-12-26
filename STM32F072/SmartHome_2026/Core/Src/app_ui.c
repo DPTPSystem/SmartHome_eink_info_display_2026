@@ -555,7 +555,7 @@ static EPD_UC8179_Status draw_heating_fields(void)
   }
   else text_append(lines[0], &length, heating_view.enabled ? "FUTES OPTIMALIZALAS" : "FUTES OPT.: KI");
   length = 0U; lines[1][0] = '\0';
-  text_append(lines[1], &length, "ELORE BECS:");
+  text_append(lines[1], &length, "PR.KILEPO:");
   if (heating_view.current_c != 0U)
   {
     text_append_number(lines[1], &length, heating_view.current_c);
